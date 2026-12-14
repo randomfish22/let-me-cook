@@ -9,7 +9,8 @@
     "dev": "next dev",
     "build": "next build",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "tsx src/db/seed-cli.ts"
   },
   "dependencies": {
     "@letmecook/contract": "workspace:*",
