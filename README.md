@@ -7,7 +7,7 @@ A recipe rating site with Beli-style relative ranking. Rate a recipe on Taste an
 - `packages/importer` URL to structured recipe (JSON-LD), ingredient parsing, SSRF-safe fetch, dedupe
 - `packages/contract` Zod schemas, the UI's source of truth
 - `apps/web` Next.js route handlers, Drizzle schema and migrations, services, seed script
-- `docs/API.md`, `docs/UI-HANDOFF.md` for the UI builder
+- `docs/API.md`, `docs/UI-HANDOFF.md` for the UI builder; `docs/DEPLOY.md` for Vercel and Neon
 
 ## Develop
 ```

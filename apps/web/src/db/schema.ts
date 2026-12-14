@@ -294,3 +294,25 @@ export const authTokens = pgTable(
   },
   (t) => [uniqueIndex("auth_tokens_hash_idx").on(t.tokenHash), index("auth_tokens_email_idx").on(t.email)],
 );
+
+/** Postgres-backed job queue, drained by a cron-triggered endpoint (works on serverless hosts). */
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    type: text("type").notNull(),
+    /** Jobs of the same type and key collapse while pending, which debounces bursts. */
+    key: text("key").notNull(),
+    payload: jsonb("payload").notNull().default({}),
+    status: text("status", { enum: ["pending", "running", "done", "failed"] }).notNull().default("pending"),
+    runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("jobs_pending_key_idx").on(t.type, t.key).where(sql`${t.status} = 'pending'`),
+    index("jobs_due_idx").on(t.status, t.runAt),
+  ],
+);

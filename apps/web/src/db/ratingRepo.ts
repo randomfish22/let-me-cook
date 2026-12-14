@@ -13,6 +13,7 @@ import {
 } from "@letmecook/core";
 import type { RatingRepo, RatingResultRow } from "../services/ratings.js";
 import * as t from "./schema.js";
+import { enqueueOrRun } from "../server/jobs.js";
 import type { Db } from "./types.js";
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -148,8 +149,8 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
     },
 
     async enqueueRecompute(recipeId) {
-      // Runs inline for now; swap for a pg-boss job when load needs it.
-      await recomputeRecipeScores(db, recipeId);
+      // Inline in development and tests; queued (debounced) in production. See src/server/jobs.ts.
+      await enqueueOrRun(db, "recompute_recipe_scores", recipeId);
     },
   };
 }
