@@ -1,0 +1,248 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  real,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import type { Ingredient } from "@letmecook/importer";
+
+/** Data model from PLAN.md section 3. */
+
+export const sourceType = pgEnum("source_type", ["original", "imported", "imported_verified"]);
+export const dimension = pgEnum("dimension", ["taste", "ease", "cost"]);
+export const rankedDimension = pgEnum("ranked_dimension", ["taste", "ease"]);
+export const bucket = pgEnum("bucket", ["loved", "fine", "not_for_me", "easy", "medium", "hard"]);
+export const privacy = pgEnum("privacy", ["public", "followers", "private"]);
+export const listKind = pgEnum("list_kind", ["want_to_cook", "cooked", "custom"]);
+export const recipeStatus = pgEnum("recipe_status", ["published", "held_for_review", "removed"]);
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    handle: text("handle").notNull(),
+    displayName: text("display_name").notNull(),
+    bio: text("bio"),
+    avatarUrl: text("avatar_url"),
+    listPrivacy: privacy("list_privacy").notNull().default("public"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("users_handle_idx").on(sql`lower(${t.handle})`), uniqueIndex("users_email_idx").on(sql`lower(${t.email})`)],
+);
+
+export const tiers = pgTable("tiers", {
+  id: integer("id").primaryKey(),
+  name: text("name").notNull(),
+  minPoints: integer("min_points").notNull(),
+});
+
+export const profilesStats = pgTable("profiles_stats", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  points: integer("points").notNull().default(0),
+  tierId: integer("tier_id").references(() => tiers.id),
+  followersCount: integer("followers_count").notNull().default(0),
+  followingCount: integer("following_count").notNull().default(0),
+});
+
+export const cuisines = pgTable("cuisines", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+});
+
+export const recipes = pgTable(
+  "recipes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    /** Who imported it, never credited. */
+    importedBy: uuid("imported_by").references(() => users.id, { onDelete: "set null" }),
+    sourceType: sourceType("source_type").notNull(),
+    sourceUrl: text("source_url"),
+    canonicalUrl: text("canonical_url"),
+    sourceSite: text("source_site"),
+    title: text("title").notNull(),
+    description: text("description"),
+    cuisineId: integer("cuisine_id").references(() => cuisines.id),
+    mealType: text("meal_type"),
+    servings: integer("servings"),
+    prepMin: integer("prep_min"),
+    cookMin: integer("cook_min"),
+    ingredients: jsonb("ingredients").$type<Ingredient[]>().notNull(),
+    steps: jsonb("steps").$type<string[]>().notNull(),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    contentHash: text("content_hash").notNull(),
+    status: recipeStatus("status").notNull().default("published"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("recipes_content_hash_idx").on(t.contentHash),
+    uniqueIndex("recipes_canonical_url_idx").on(t.canonicalUrl),
+    index("recipes_cuisine_idx").on(t.cuisineId),
+    index("recipes_author_idx").on(t.authorId),
+  ],
+);
+
+/** One row per recipe and dimension. Cost stores the average price level (1-5) as `score`. */
+export const recipeScores = pgTable(
+  "recipe_scores",
+  {
+    recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+    dimension: dimension("dimension").notNull(),
+    score: real("score").notNull(),
+    /** Running totals allow incremental updates. */
+    sum: real("sum").notNull().default(0),
+    ratingCount: integer("rating_count").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.recipeId, t.dimension] })],
+);
+
+/** Taste/Ease ranking. `position` is a fractional index so inserts don't rewrite the list; ties share a position. */
+export const userRankings = pgTable(
+  "user_rankings",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+    dimension: rankedDimension("dimension").notNull(),
+    bucket: bucket("bucket").notNull(),
+    position: numeric("position", { precision: 30, scale: 12 }).notNull(),
+    score: real("score").notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.recipeId, t.dimension] }),
+    index("user_rankings_list_idx").on(t.userId, t.dimension, t.position),
+  ],
+);
+
+export const userCostVotes = pgTable(
+  "user_cost_votes",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+    priceLevel: smallint("price_level").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.recipeId] })],
+);
+
+/** Exists only once all three criteria are answered. */
+export const userRatings = pgTable(
+  "user_ratings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+    tasteBucket: bucket("taste_bucket").notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("user_ratings_user_recipe_idx").on(t.userId, t.recipeId)],
+);
+
+/** In-progress rating sessions: a serialized core RatingSession with an expiry. */
+export const ratingSessions = pgTable("rating_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+  state: jsonb("state").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
+export const rankingEvents = pgTable("ranking_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+  dimension: rankedDimension("dimension").notNull(),
+  comparisons: jsonb("comparisons").notNull(),
+  createdAt: createdAt(),
+});
+
+export const userLists = pgTable("user_lists", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  kind: listKind("kind").notNull().default("custom"),
+  privacy: privacy("privacy").notNull().default("public"),
+  createdAt: createdAt(),
+});
+
+export const listItems = pgTable(
+  "list_items",
+  {
+    listId: uuid("list_id").notNull().references(() => userLists.id, { onDelete: "cascade" }),
+    recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.listId, t.recipeId] })],
+);
+
+export const follows = pgTable(
+  "follows",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    followerId: uuid("follower_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    followeeId: uuid("followee_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("follows_pair_idx").on(t.followerId, t.followeeId), index("follows_followee_idx").on(t.followeeId)],
+);
+
+export const domainClaims = pgTable(
+  "domain_claims",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    domain: text("domain").notNull(),
+    method: text("method", { enum: ["dns", "meta", "file"] }).notNull(),
+    token: text("token").notNull(),
+    status: text("status", { enum: ["pending", "verified", "suspended"] }).notNull().default("pending"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("domain_claims_verified_idx").on(t.domain).where(sql`${t.status} = 'verified'`)],
+);
+
+/** Append-only. profiles_stats.points is a cached sum of this. */
+export const pointsLedger = pgTable(
+  "points_ledger",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    delta: integer("delta").notNull(),
+    reason: text("reason").notNull(),
+    refType: text("ref_type").notNull(),
+    refId: text("ref_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("points_ledger_user_idx").on(t.userId, t.createdAt), index("points_ledger_ref_idx").on(t.refType, t.refId)],
+);
+
+export const imports = pgTable("imports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  status: text("status", { enum: ["pending", "ready", "failed", "duplicate", "confirmed"] }).notNull().default("pending"),
+  parsed: jsonb("parsed"),
+  lowConfidence: boolean("low_confidence").notNull().default(false),
+  existingRecipeId: uuid("existing_recipe_id").references(() => recipes.id),
+  error: text("error"),
+  createdAt: createdAt(),
+});
