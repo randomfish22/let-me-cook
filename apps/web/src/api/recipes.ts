@@ -146,6 +146,37 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       });
     }),
 
+  /** Authors edit their own recipes. For imports, the person who imported it can edit (PLAN.md 9). */
+  update: (req: Request, id: string) =>
+    handle(async () => {
+      const userId = await requireUser(ctx, req);
+      const [row] = await ctx.db.select().from(t.recipes).where(eq(t.recipes.id, id));
+      if (!row || row.status === "removed") throw new HttpError(404, "not_found", "Recipe not found");
+      if (row.authorId !== userId && row.importedBy !== userId) throw new HttpError(403, "forbidden", "Only the author can edit this recipe");
+      const edits = await body(req, RecipeInput.partial());
+      const ingredients = edits.ingredients ?? row.ingredients;
+      const steps = edits.steps ?? row.steps;
+      const contentHash = exactHash(ingredients.map((i) => i.raw), steps);
+      if (contentHash !== row.contentHash) {
+        const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
+        if (dupe) return json({ error: { code: "duplicate", message: "This exact recipe already exists", existingRecipeId: dupe.id } }, 409);
+      }
+      await ctx.db
+        .update(t.recipes)
+        .set({
+          title: edits.title ?? row.title,
+          description: edits.description === undefined ? row.description : edits.description,
+          mealType: edits.mealType === undefined ? row.mealType : edits.mealType,
+          servings: edits.servings === undefined ? row.servings : edits.servings,
+          prepMin: edits.prepMin === undefined ? row.prepMin : edits.prepMin,
+          cookMin: edits.cookMin === undefined ? row.cookMin : edits.cookMin,
+          tags: edits.tags ? edits.tags.map((x) => x.toLowerCase()) : row.tags,
+          ingredients, steps, contentHash,
+        })
+        .where(eq(t.recipes.id, id));
+      return json({ id });
+    }),
+
   create: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);

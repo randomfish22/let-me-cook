@@ -117,6 +117,21 @@ export const socialHandlers = (ctx: ApiContext) => ({
       return json({ following: false });
     }),
 
+  /** kind "followers" lists people who follow the user; "following" lists who they follow. */
+  connections: (_req: Request, ref: string, kind: "followers" | "following") =>
+    handle(async () => {
+      const userId = await resolveUserId(ctx, ref);
+      const [near, far] = kind === "followers" ? [t.follows.followeeId, t.follows.followerId] : [t.follows.followerId, t.follows.followeeId];
+      const rows = await ctx.db
+        .select({ id: t.users.id, handle: t.users.handle, displayName: t.users.displayName, avatarUrl: t.users.avatarUrl })
+        .from(t.follows)
+        .innerJoin(t.users, eq(t.users.id, far))
+        .where(eq(near, userId))
+        .orderBy(desc(t.follows.createdAt))
+        .limit(100);
+      return json({ items: rows, nextCursor: null });
+    }),
+
   tasteMatch: (req: Request, ref: string) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
