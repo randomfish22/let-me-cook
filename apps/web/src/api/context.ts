@@ -6,6 +6,8 @@ export interface ApiContext {
   importer?: {
     fetchImpl?: typeof fetch;
     resolve?: (host: string) => Promise<string[]>;
+    /** DNS TXT lookup for domain claims. Defaults to node:dns. */
+    resolveTxt?: (domain: string) => Promise<string[][]>;
     /** Rewrite steps in our own words (PLAN.md 4.1 step 5). Not provided: steps are stored as parsed. */
     rewriteSteps?: (steps: string[]) => Promise<string[]>;
   };

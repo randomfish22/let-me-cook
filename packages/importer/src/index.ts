@@ -20,3 +20,4 @@ export async function importFromUrl(url: string, opts?: FetchOptions): Promise<I
   const recipe = extractJsonLdRecipe(html, finalUrl);
   return recipe ? { ok: true, recipe } : { ok: false, reason: "no_structured_data", html, finalUrl };
 }
+export * from "./claims.js";

@@ -109,3 +109,29 @@ describe("dedupe", () => {
     expect(isNearVerbatim(a, ["Heat a skillet over high heat and sear the steak for three minutes per side before resting."])).toBe(false);
   });
 });
+
+import { checkDnsRecords, checkFile, checkMeta, instructionsFor, normalizeDomain, parseSitemap, sameSite } from "../src/index.js";
+
+describe("domain claims", () => {
+  it("normalizes domains and rejects junk", () => {
+    expect(normalizeDomain("https://WWW.Example.com/recipes")).toBe("example.com");
+    expect(normalizeDomain("blog.example.co.uk")).toBe("blog.example.co.uk");
+    for (const bad of ["localhost", "not a domain", "-bad.com", "a..com"]) expect(() => normalizeDomain(bad)).toThrow();
+  });
+  it("checks each proof type", () => {
+    expect(checkDnsRecords([["letmecook-verify=", "abc"]], "abc")).toBe(true);
+    expect(checkDnsRecords([["letmecook-verify=zzz"]], "abc")).toBe(false);
+    expect(checkMeta(`<head><meta content="abc" name="letmecook-verify"></head>`, "abc")).toBe(true);
+    expect(checkMeta(`<meta name="letmecook-verify" content="nope">`, "abc")).toBe(false);
+    expect(checkMeta(`<meta name="other" content="abc">`, "abc")).toBe(false);
+    expect(checkFile("abc\n", "abc")).toBe(true);
+    expect(checkFile("abc and more", "abc")).toBe(false);
+    expect(instructionsFor("dns", "example.com", "abc")).toContain("letmecook-verify=abc");
+  });
+  it("parses sitemaps and ignores other domains", () => {
+    const xml = `<urlset><url><loc>https://example.com/a</loc></url><url><loc>https://evil.com/b</loc></url><url><loc>https://example.com/s2.xml</loc></url></urlset>`;
+    expect(parseSitemap(xml, "example.com")).toEqual({ urls: ["https://example.com/a"], sitemaps: ["https://example.com/s2.xml"] });
+    expect(sameSite("https://blog.example.com/x", "example.com")).toBe(true);
+    expect(sameSite("https://notexample.com/x", "example.com")).toBe(false);
+  });
+});
