@@ -1,0 +1,113 @@
+import { reverseDeltas } from "@letmecook/core";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { z } from "zod";
+import { drizzleRatingRepo } from "../db/ratingRepo.js";
+import { recomputeRecipeScores } from "../db/ratingRepo.js";
+import * as t from "../db/schema.js";
+import { requireUser, type ApiContext } from "./context.js";
+import { HttpError, body, handle, json } from "./http.js";
+import { rateLimit } from "./rateLimit.js";
+
+export const ReportInput = z.object({
+  targetType: z.enum(["recipe", "user"]),
+  targetId: z.string().uuid(),
+  reason: z.enum(["copyright", "spam", "abuse", "inaccurate", "other"]),
+  details: z.string().max(1000).optional(),
+});
+
+export const ResolveInput = z.object({ action: z.enum(["dismiss", "remove", "remove_and_block_domain"]) });
+export const BlockDomainInput = z.object({ domain: z.string().min(3).max(253), reason: z.string().min(2).max(300) });
+
+async function requireModerator(ctx: ApiContext, req: Request): Promise<string> {
+  const id = await requireUser(ctx, req);
+  const [u] = await ctx.db.select({ m: t.users.isModerator }).from(t.users).where(eq(t.users.id, id));
+  if (!u?.m) throw new HttpError(403, "forbidden", "Moderators only");
+  return id;
+}
+
+/**
+ * Take a recipe down and reverse every point it earned, using the append-only ledger
+ * (PLAN.md 6.5). The recipe is hidden, not deleted, so history stays auditable.
+ */
+export async function removeRecipe(ctx: ApiContext, recipeId: string): Promise<{ reversed: number }> {
+  await ctx.db.update(t.recipes).set({ status: "removed" }).where(eq(t.recipes.id, recipeId));
+  const ratings = await ctx.db.select({ id: t.userRatings.id }).from(t.userRatings).where(eq(t.userRatings.recipeId, recipeId));
+  const ratingIds = ratings.map((r) => r.id);
+  const rows = await ctx.db
+    .select()
+    .from(t.pointsLedger)
+    .where(
+      or(
+        and(eq(t.pointsLedger.reason, "published_recipe"), eq(t.pointsLedger.refId, recipeId)),
+        ratingIds.length ? and(eq(t.pointsLedger.reason, "recipe_rated"), inArray(t.pointsLedger.refId, ratingIds)) : undefined,
+      ),
+    );
+  const deltas = reverseDeltas(
+    rows.map((r) => ({ userId: r.userId, delta: r.delta, reason: r.reason as never, refType: r.refType as never, refId: r.refId })),
+    () => true,
+  ).map((d) => ({ ...d, reason: "rating_withdrawn" as const }));
+  if (deltas.length) await drizzleRatingRepo(ctx.db).appendLedger(deltas);
+  await recomputeRecipeScores(ctx.db, recipeId);
+  return { reversed: deltas.length };
+}
+
+export const moderationHandlers = (ctx: ApiContext) => ({
+  report: (req: Request) =>
+    handle(async () => {
+      const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "report", userId);
+      const input = await body(req, ReportInput);
+      const target =
+        input.targetType === "recipe"
+          ? await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.id, input.targetId))
+          : await ctx.db.select({ id: t.users.id }).from(t.users).where(eq(t.users.id, input.targetId));
+      if (!target.length) throw new HttpError(404, "not_found", "That item no longer exists");
+      const [row] = await ctx.db.insert(t.reports).values({ reporterId: userId, ...input, details: input.details ?? null }).returning({ id: t.reports.id });
+      return json({ id: row!.id }, 201);
+    }),
+
+  queue: (req: Request) =>
+    handle(async () => {
+      await requireModerator(ctx, req);
+      const open = await ctx.db.select().from(t.reports).where(eq(t.reports.status, "open")).orderBy(desc(t.reports.createdAt)).limit(100);
+      // Near-copy flagged recipes belong in the same queue (PLAN.md 4.3).
+      const flagged = await ctx.db
+        .select({ id: t.recipes.id, title: t.recipes.title })
+        .from(t.recipes)
+        .where(and(eq(t.recipes.flaggedNearCopy, true), eq(t.recipes.status, "published")));
+      return json({ reports: open.map((r) => ({ ...r, createdAt: r.createdAt.toISOString(), resolvedAt: null })), flaggedRecipes: flagged });
+    }),
+
+  resolve: (req: Request, reportId: string) =>
+    handle(async () => {
+      const modId = await requireModerator(ctx, req);
+      const { action } = await body(req, ResolveInput);
+      const [report] = await ctx.db.select().from(t.reports).where(eq(t.reports.id, reportId));
+      if (!report) throw new HttpError(404, "not_found", "Report not found");
+      let reversed = 0;
+      if (action !== "dismiss") {
+        if (report.targetType !== "recipe") throw new HttpError(400, "invalid_request", "Only recipes can be removed");
+        reversed = (await removeRecipe(ctx, report.targetId)).reversed;
+        if (action === "remove_and_block_domain") {
+          const [r] = await ctx.db.select({ site: t.recipes.sourceSite }).from(t.recipes).where(eq(t.recipes.id, report.targetId));
+          if (r?.site) await ctx.db.insert(t.blockedDomains).values({ domain: r.site, reason: `Takedown via report ${reportId} by ${modId}` }).onConflictDoNothing();
+        }
+      }
+      await ctx.db
+        .update(t.reports)
+        .set({ status: action === "dismiss" ? "dismissed" : "actioned", resolvedAt: new Date() })
+        .where(eq(t.reports.id, reportId));
+      return json({ ok: true, reversedPoints: reversed });
+    }),
+
+  blockDomain: (req: Request) =>
+    handle(async () => {
+      await requireModerator(ctx, req);
+      const { domain, reason } = await body(req, BlockDomainInput);
+      await ctx.db
+        .insert(t.blockedDomains)
+        .values({ domain: domain.toLowerCase().replace(/^www\./, ""), reason })
+        .onConflictDoNothing();
+      return json({ ok: true }, 201);
+    }),
+});

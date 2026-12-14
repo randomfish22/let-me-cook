@@ -7,6 +7,7 @@ import * as t from "../db/schema.js";
 import type { ApiContext } from "./context.js";
 import { requireUser } from "./context.js";
 import { HttpError, body, handle, json, query } from "./http.js";
+import { rateLimit } from "./rateLimit.js";
 
 const MIN_RATINGS_TO_SHOW = 3;
 
@@ -148,6 +149,7 @@ export const recipeHandlers = (ctx: ApiContext) => ({
   create: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "recipeCreate", userId);
       const input = await body(req, RecipeInput);
       const contentHash = exactHash(input.ingredients.map((i) => i.raw), input.steps);
       const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));

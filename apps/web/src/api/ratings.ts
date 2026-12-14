@@ -5,6 +5,7 @@ import * as t from "../db/schema.js";
 import { answerRating, startRating, startRerank, type StepOut } from "../services/ratings.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { body, handle, json } from "./http.js";
+import { rateLimit } from "./rateLimit.js";
 import { dollarSigns } from "@letmecook/core";
 
 async function titles(ctx: ApiContext, ids: string[]) {
@@ -45,6 +46,7 @@ export const ratingHandlers = (ctx: ApiContext) => ({
   start: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "ratingStart", userId);
       const { recipeId } = await body(req, RatingStartRequest);
       return json(await toStep(ctx, await startRating(drizzleRatingRepo(ctx.db), userId, recipeId)));
     }),
@@ -52,6 +54,7 @@ export const ratingHandlers = (ctx: ApiContext) => ({
   answer: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "ratingAnswer", userId);
       const { sessionId, answer } = await body(req, RatingAnswerRequest);
       return json(await toStep(ctx, await answerRating(drizzleRatingRepo(ctx.db), userId, sessionId, answer)));
     }),

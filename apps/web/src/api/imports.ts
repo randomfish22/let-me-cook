@@ -4,6 +4,7 @@ import { and, eq, ne } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
+import { rateLimit } from "./rateLimit.js";
 
 const DAILY_IMPORT_LIMIT = 20;
 
@@ -37,6 +38,7 @@ export const importHandlers = (ctx: ApiContext) => ({
   create: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "importCreate", userId);
       const { url } = await body(req, ImportRequest);
 
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -50,6 +52,15 @@ export const importHandlers = (ctx: ApiContext) => ({
         canonical = canonicalUrl(url);
       } catch {
         throw new HttpError(400, "invalid_request", "Not a valid URL");
+      }
+      const host = new URL(canonical).hostname;
+      const [blocked] = await ctx.db.select({ d: t.blockedDomains.domain }).from(t.blockedDomains).where(eq(t.blockedDomains.domain, host));
+      if (blocked) {
+        const [row] = await ctx.db
+          .insert(t.imports)
+          .values({ userId, url, status: "failed", error: "That site has asked not to be imported. You can type the recipe in yourself." })
+          .returning();
+        return json(view(row!));
       }
       const [existing] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.canonicalUrl, canonical));
       if (existing) {

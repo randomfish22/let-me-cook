@@ -40,6 +40,7 @@ export const users = pgTable(
     bio: text("bio"),
     avatarUrl: text("avatar_url"),
     listPrivacy: privacy("list_privacy").notNull().default("public"),
+    isModerator: boolean("is_moderator").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("users_handle_idx").on(sql`lower(${t.handle})`), uniqueIndex("users_email_idx").on(sql`lower(${t.email})`)],
@@ -248,3 +249,34 @@ export const imports = pgTable("imports", {
   error: text("error"),
   createdAt: createdAt(),
 });
+
+/** Reports on recipes and users, for the moderation queue (PLAN.md 6.5). */
+export const reports = pgTable("reports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  reporterId: uuid("reporter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  targetType: text("target_type", { enum: ["recipe", "user"] }).notNull(),
+  targetId: uuid("target_id").notNull(),
+  reason: text("reason", { enum: ["copyright", "spam", "abuse", "inaccurate", "other"] }).notNull(),
+  details: text("details"),
+  status: text("status", { enum: ["open", "actioned", "dismissed"] }).notNull().default("open"),
+  createdAt: createdAt(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+});
+
+/** Domains that opted out or were taken down: the importer refuses them (PLAN.md 4.2). */
+export const blockedDomains = pgTable("blocked_domains", {
+  domain: text("domain").primaryKey(),
+  reason: text("reason").notNull(),
+  createdAt: createdAt(),
+});
+
+/** Fixed-window counters, shared across serverless instances. */
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] })],
+);

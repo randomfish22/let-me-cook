@@ -15,6 +15,13 @@
       "when": 1797221696961,
       "tag": "0001_spotty_sentry",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797221878101,
+      "tag": "0002_round_calypso",
+      "breakpoints": true
     }
   ]
 }

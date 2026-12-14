@@ -5,6 +5,7 @@ import { drizzleRatingRepo } from "../db/ratingRepo.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
+import { rateLimit } from "./rateLimit.js";
 import { summaries } from "./recipes.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -87,6 +88,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
   follow: (req: Request, ref: string) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "follow", me);
       const targetId = await resolveUserId(ctx, ref);
       if (me === targetId) throw new HttpError(400, "invalid_request", "You can't follow yourself");
       const [target] = await ctx.db.select({ id: t.users.id }).from(t.users).where(eq(t.users.id, targetId));
