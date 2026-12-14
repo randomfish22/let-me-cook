@@ -1,6 +1,7 @@
 import { ZodError, type ZodTypeAny, type z } from "zod";
 import { NotFoundError } from "../services/ratings.js";
 import { rating } from "@letmecook/core";
+import { log, newRequestId, reportError } from "../server/observability.js";
 
 export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -29,14 +30,31 @@ export function query<S extends ZodTypeAny>(req: Request, schema: S): z.infer<S>
   return schema.parse(Object.fromEntries(new URL(req.url).searchParams));
 }
 
-/** Wrap a handler so every failure becomes the contract's error shape. */
+/**
+ * Wrap a handler so every failure becomes the contract's error shape. Unexpected errors are sent
+ * to the error reporter; the response carries a request id the person can quote to support.
+ */
 export function handle(fn: () => Promise<Response>): Promise<Response> {
-  return fn().catch((e: unknown) => {
-    if (e instanceof HttpError) return errorResponse(e.status, e.code, e.message);
-    if (e instanceof NotFoundError) return errorResponse(404, "not_found", e.message);
-    if (e instanceof rating.RatingError) return errorResponse(409, "rating_conflict", e.message);
-    if (e instanceof ZodError) return errorResponse(400, "invalid_request", e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
-    console.error(e);
-    return errorResponse(500, "internal", "Something went wrong");
-  });
+  const requestId = newRequestId();
+  const started = Date.now();
+  return fn()
+    .then((res) => {
+      res.headers.set("x-request-id", requestId);
+      const ms = Date.now() - started;
+      if (ms > 1500) log("warn", "slow request", { requestId, ms, status: res.status });
+      return res;
+    })
+    .catch(async (e: unknown) => {
+      let res: Response;
+      if (e instanceof HttpError) res = errorResponse(e.status, e.code, e.message);
+      else if (e instanceof NotFoundError) res = errorResponse(404, "not_found", e.message);
+      else if (e instanceof rating.RatingError) res = errorResponse(409, "rating_conflict", e.message);
+      else if (e instanceof ZodError) res = errorResponse(400, "invalid_request", e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+      else {
+        await reportError(e, { requestId });
+        res = errorResponse(500, "internal", `Something went wrong. Reference: ${requestId}`);
+      }
+      res.headers.set("x-request-id", requestId);
+      return res;
+    });
 }
