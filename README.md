@@ -19,4 +19,6 @@ DATABASE_URL=postgres://... pnpm db:migrate
 DATABASE_URL=postgres://... pnpm db:seed
 DATABASE_URL=postgres://... pnpm dev
 ```
-In development, send `x-dev-user: <user id>` to act as a user until Auth.js is wired in.
+Copy `apps/web/.env.example` to `apps/web/.env.local` and fill in what you have. Google sign-in, Resend emails, the Turnstile bot check and the Anthropic-powered import fallback each switch on when their keys are set.
+
+In development, send `x-dev-user: <user id>` to act as a user without signing in (this is disabled in production).

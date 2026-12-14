@@ -18,6 +18,8 @@ export const LIMITS = {
   follow: { max: 100, windowSec: 3600 },
   report: { max: 20, windowSec: 86400 },
   claimCreate: { max: 5, windowSec: 86400 },
+  magicLinkIp: { max: 20, windowSec: 3600 },
+  magicLinkEmail: { max: 5, windowSec: 3600 },
 } satisfies Record<string, Limit>;
 
 /**

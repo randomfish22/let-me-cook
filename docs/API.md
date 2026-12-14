@@ -42,3 +42,20 @@ Scores show `null` and the label "New" until a recipe has 3 ratings. Cost is alw
 
 ## Domain claims
 `POST /domain-claims`, `POST /domain-claims/:id/verify`, `POST /domain-claims/:id/import`
+
+## Auth
+Auth.js lives at `/api/auth/*` (JWT cookie sessions). Google sign-in turns on when `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` are set.
+
+Email sign-in is a magic link:
+1. `POST /api/v1/auth/magic {email, turnstileToken?, website?}` always answers `{ok:true}` for valid emails. Leave `website` empty (hidden honeypot field). Disposable email domains get 400.
+2. The user opens `/signin/verify?email=...&token=...` (a UI page you build). It calls Auth.js `signIn("magic", {email, token})`. Each link works once and expires in 15 minutes.
+
+## Moderation
+- `POST /reports {targetType: "recipe"|"user", targetId, reason, details?}`
+- Moderators only: `GET /admin/reports`, `POST /admin/reports/:id/resolve {action: "dismiss"|"remove"|"remove_and_block_domain"}`, `POST /admin/blocked-domains {domain, reason}`. Removing a recipe hides it and reverses the points it earned.
+
+## Domain claims
+`POST /domain-claims {domain, method}` returns a token and plain-language `instructions`. `POST /domain-claims/:id/verify` checks the DNS TXT record, meta tag or well-known file (422 `not_verified` until it is found). `POST /domain-claims/:id/import {urls?}` bulk imports up to 50 recipes (the sitemap if no URLs are given). Those recipes credit the verified owner as author.
+
+## Limits
+Over a limit returns 429 `rate_limited`. Current limits are in `apps/web/src/api/rateLimit.ts`.

@@ -21,3 +21,4 @@ export async function importFromUrl(url: string, opts?: FetchOptions): Promise<I
   return recipe ? { ok: true, recipe } : { ok: false, reason: "no_structured_data", html, finalUrl };
 }
 export * from "./claims.js";
+export * from "./text.js";

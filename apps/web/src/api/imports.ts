@@ -1,5 +1,5 @@
 import { ImportConfirm, ImportRequest } from "@letmecook/contract";
-import { canonicalUrl, exactHash, importFromUrl, isNearVerbatim, UnsafeUrlError, type ParsedRecipe } from "@letmecook/importer";
+import { canonicalUrl, exactHash, htmlToText, importFromUrl, isNearVerbatim, UnsafeUrlError, type ParsedRecipe } from "@letmecook/importer";
 import { and, eq, ne } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
@@ -70,21 +70,25 @@ export const importHandlers = (ctx: ApiContext) => ({
 
       try {
         const out = await importFromUrl(url, { fetchImpl: ctx.importer?.fetchImpl, resolve: ctx.importer?.resolve });
-        if (!out.ok) {
-          // The LLM fallback (flagged low confidence) plugs in here; until then we tell the user honestly.
+        let recipe: ParsedRecipe | null = out.ok ? out.recipe : null;
+        if (!out.ok && ctx.importer?.extractRecipe) {
+          // No structured data: ask the LLM, and flag the result so the UI asks for review.
+          recipe = await ctx.importer.extractRecipe(htmlToText(out.html), out.finalUrl).catch(() => null);
+        }
+        if (!recipe) {
           const [row] = await ctx.db
             .insert(t.imports)
             .values({ userId, url, status: "failed", error: "We couldn't find a structured recipe on that page. You can type it in instead." })
             .returning();
           return json(view(row!));
         }
-        const draft = toDraft(out.recipe);
-        const hash = exactHash(out.recipe.ingredients.map((i) => i.raw), out.recipe.steps);
+        const draft = toDraft(recipe);
+        const hash = exactHash(recipe.ingredients.map((i) => i.raw), recipe.steps);
         const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, hash));
         const [row] = await ctx.db
           .insert(t.imports)
           .values({
-            userId, url, parsed: draft, lowConfidence: out.recipe.lowConfidence,
+            userId, url, parsed: draft, lowConfidence: recipe.lowConfidence,
             status: dupe ? "duplicate" : "ready", existingRecipeId: dupe?.id ?? null,
           })
           .returning();
