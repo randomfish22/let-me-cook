@@ -7,3 +7,7 @@ export * from "./ranking/cost.js";
 export * as rating from "./rating/session.js";
 export * from "./scoring/aggregate.js";
 export * from "./scoring/blend.js";
+export * from "./points/config.js";
+export * from "./points/events.js";
+export * from "./points/ledger.js";
+export * from "./social/tasteMatch.js";
