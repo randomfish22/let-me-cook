@@ -1,0 +1,225 @@
+import { z } from "zod";
+
+/**
+ * The UI's source of truth (PLAN.md 1, 7). Every endpoint returns display-ready
+ * data, so the UI never computes scores. Cost is only ever shown as dollar signs.
+ */
+
+export const API_VERSION = "v1";
+
+// ---- shared ----
+export const Dimension = z.enum(["taste", "ease", "cost"]);
+export const RankedDimension = z.enum(["taste", "ease"]);
+export const Bucket = z.enum(["loved", "fine", "not_for_me", "easy", "medium", "hard"]);
+export const PriceLevel = z.number().int().min(1).max(5);
+export const Privacy = z.enum(["public", "followers", "private"]);
+
+export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+export type ApiError = z.infer<typeof ApiError>;
+
+export const Page = <T extends z.ZodTypeAny>(item: T) =>
+  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+
+// ---- recipes ----
+export const ScoreDisplay = z.object({
+  /** 0-10, one decimal; null when hidden ("New"). */
+  score: z.number().min(0).max(10).nullable(),
+  ratingCount: z.number().int().nonnegative(),
+  label: z.string(),
+});
+
+export const IngredientSchema = z.object({
+  raw: z.string(),
+  quantity: z.number().nullable(),
+  unit: z.string().nullable(),
+  name: z.string(),
+  note: z.string().nullable(),
+});
+
+export const RecipeSummary = z.object({
+  id: z.string(),
+  title: z.string(),
+  cuisine: z.string().nullable(),
+  mealType: z.string().nullable(),
+  totalMin: z.number().int().nullable(),
+  sourceType: z.enum(["original", "imported", "imported_verified"]),
+  sourceSite: z.string().nullable(),
+  author: z.object({ handle: z.string(), displayName: z.string() }).nullable(),
+  taste: ScoreDisplay,
+  ease: ScoreDisplay,
+  /** Average price level as dollar signs, e.g. "$$"; null with no votes. */
+  cost: z.string().nullable(),
+  /** Blended 0-10 for the current search, when weights were supplied. */
+  overall: z.number().min(0).max(10).nullable(),
+});
+export type RecipeSummary = z.infer<typeof RecipeSummary>;
+
+export const RecipeDetail = RecipeSummary.extend({
+  description: z.string().nullable(),
+  servings: z.number().int().nullable(),
+  prepMin: z.number().int().nullable(),
+  cookMin: z.number().int().nullable(),
+  ingredients: z.array(IngredientSchema),
+  steps: z.array(z.string()),
+  tags: z.array(z.string()),
+  sourceUrl: z.string().url().nullable(),
+  /** "Original recipe at example.com" */
+  attribution: z.string().nullable(),
+  myRating: z
+    .object({ tasteBucket: Bucket, taste: z.number(), ease: z.number(), cost: z.string() })
+    .nullable(),
+});
+
+export const RecipeInput = z.object({
+  title: z.string().min(2).max(140),
+  description: z.string().max(2000).nullish(),
+  cuisine: z.string().nullish(),
+  mealType: z.string().nullish(),
+  servings: z.number().int().positive().nullish(),
+  prepMin: z.number().int().nonnegative().nullish(),
+  cookMin: z.number().int().nonnegative().nullish(),
+  ingredients: z.array(IngredientSchema).min(2),
+  steps: z.array(z.string().min(3)).min(2),
+  tags: z.array(z.string()).max(20).default([]),
+});
+
+export const Weights = z.object({
+  taste: z.number().min(0).max(1),
+  ease: z.number().min(0).max(1),
+  cost: z.number().min(0).max(1),
+});
+
+export const RecipeQuery = z.object({
+  q: z.string().optional(),
+  cuisine: z.string().optional(),
+  mealType: z.string().optional(),
+  maxTotalMin: z.coerce.number().int().positive().optional(),
+  sort: z.enum(["taste", "ease", "cost", "blend", "newest", "trending"]).default("taste"),
+  preset: z.enum(["tasty_easy", "tasty_cheap", "easy_cheap", "weeknight_hero", "dealers_choice"]).optional(),
+  wTaste: z.coerce.number().min(0).max(1).optional(),
+  wEase: z.coerce.number().min(0).max(1).optional(),
+  wCost: z.coerce.number().min(0).max(1).optional(),
+  minTaste: z.coerce.number().min(0).max(10).optional(),
+  minEase: z.coerce.number().min(0).max(10).optional(),
+  maxPrice: z.coerce.number().int().min(1).max(5).optional(),
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+// ---- rating session (PLAN.md 7: start -> answer -> answer -> done) ----
+export const RatingPrompt = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("bucket"),
+    dimension: RankedDimension,
+    question: z.string(),
+    options: z.array(z.object({ value: Bucket, label: z.string() })),
+  }),
+  z.object({
+    type: z.literal("compare"),
+    dimension: RankedDimension,
+    recipe: RecipeSummary.pick({ id: true, title: true }),
+    against: RecipeSummary.pick({ id: true, title: true }),
+    hint: z.string(),
+    allowTie: z.literal(true),
+    allowSkip: z.literal(true),
+  }),
+  z.object({
+    type: z.literal("cost"),
+    hint: z.string(),
+    options: z.array(z.object({ value: PriceLevel, label: z.string(), display: z.string() })),
+  }),
+  z.object({
+    type: z.literal("complete"),
+    taste: z.number(),
+    ease: z.number().nullable(),
+    cost: z.string().nullable(),
+    pointsEarned: z.number().int().nonnegative(),
+  }),
+]);
+export type RatingPrompt = z.infer<typeof RatingPrompt>;
+
+export const RatingStartRequest = z.object({ recipeId: z.string() });
+export const RatingAnswer = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("bucket"), bucket: Bucket }),
+  z.object({ type: z.literal("compare"), answer: z.enum(["better", "worse", "tie", "skip"]) }),
+  z.object({ type: z.literal("cost"), level: PriceLevel }),
+]);
+export const RatingAnswerRequest = z.object({ sessionId: z.string(), answer: RatingAnswer });
+export const RatingStep = z.object({
+  sessionId: z.string(),
+  progress: z.object({ done: z.number().int(), total: z.number().int() }),
+  prompt: RatingPrompt,
+});
+export const RerankRequest = z.object({ dimension: RankedDimension });
+
+// ---- profiles, follows, lists ----
+export const RankedEntry = z.object({
+  rank: z.number().int().nonnegative(),
+  score: z.number(),
+  recipe: RecipeSummary,
+});
+
+export const UserProfile = z.object({
+  id: z.string(),
+  handle: z.string(),
+  displayName: z.string(),
+  bio: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  points: z.number().int(),
+  tier: z.object({ id: z.number().int(), name: z.string() }),
+  followers: z.number().int(),
+  following: z.number().int(),
+  viewer: z.object({ follows: z.boolean(), tasteMatch: z.number().min(0).max(100).nullable() }).nullable(),
+});
+
+export const ProfilePatch = z.object({
+  displayName: z.string().min(1).max(60).optional(),
+  bio: z.string().max(300).nullable().optional(),
+  avatarUrl: z.string().url().nullable().optional(),
+  listPrivacy: Privacy.optional(),
+});
+
+export const ListKind = z.enum(["want_to_cook", "cooked", "custom"]);
+export const ListSummary = z.object({ id: z.string(), name: z.string(), kind: ListKind, privacy: Privacy, count: z.number().int() });
+export const ListCreate = z.object({ name: z.string().min(1).max(60), privacy: Privacy.default("public") });
+
+export const Progress = z.object({
+  points: z.number().int(),
+  tier: z.object({ id: z.number().int(), name: z.string() }),
+  nextTier: z.object({ name: z.string(), pointsNeeded: z.number().int() }).nullable(),
+  fraction: z.number().min(0).max(1),
+  recent: z.array(z.object({ delta: z.number().int(), reason: z.string(), at: z.string() })),
+});
+
+export const FeedItem = z.object({
+  id: z.string(),
+  kind: z.enum(["ranked", "published"]),
+  at: z.string(),
+  user: z.object({ handle: z.string(), displayName: z.string() }),
+  recipe: RecipeSummary.pick({ id: true, title: true }),
+  /** e.g. "Maya ranked Chicken Tikka #3 in Taste" */
+  text: z.string(),
+});
+
+// ---- imports ----
+export const ImportRequest = z.object({ url: z.string().url() });
+export const ImportDraft = z.object({
+  id: z.string(),
+  status: z.enum(["pending", "ready", "failed", "duplicate"]),
+  lowConfidence: z.boolean(),
+  draft: RecipeInput.nullable(),
+  sourceUrl: z.string(),
+  existingRecipeId: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export const ImportConfirm = z.object({ edits: RecipeInput.partial().optional() });
+
+export const DomainClaim = z.object({
+  id: z.string(),
+  domain: z.string(),
+  method: z.enum(["dns", "meta", "file"]),
+  token: z.string(),
+  status: z.enum(["pending", "verified", "suspended"]),
+  instructions: z.string(),
+});
+export const DomainClaimCreate = z.object({ domain: z.string().min(3), method: z.enum(["dns", "meta", "file"]) });
