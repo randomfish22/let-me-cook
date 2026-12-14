@@ -1,0 +1,1 @@
+ALTER TABLE "recipes" ADD COLUMN "flagged_near_copy" boolean DEFAULT false NOT NULL;

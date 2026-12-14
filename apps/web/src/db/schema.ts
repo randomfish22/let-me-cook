@@ -88,6 +88,8 @@ export const recipes = pgTable(
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     contentHash: text("content_hash").notNull(),
     status: recipeStatus("status").notNull().default("published"),
+    /** Near-verbatim copy of another recipe's steps: published, but queued for a human to glance at (PLAN.md 4.3). */
+    flaggedNearCopy: boolean("flagged_near_copy").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [

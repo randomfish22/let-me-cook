@@ -1,0 +1,131 @@
+import { ImportConfirm, ImportRequest } from "@letmecook/contract";
+import { canonicalUrl, exactHash, importFromUrl, isNearVerbatim, UnsafeUrlError, type ParsedRecipe } from "@letmecook/importer";
+import { and, eq, ne } from "drizzle-orm";
+import * as t from "../db/schema.js";
+import { requireUser, type ApiContext } from "./context.js";
+import { HttpError, body, handle, json } from "./http.js";
+
+const DAILY_IMPORT_LIMIT = 20;
+
+function toDraft(p: ParsedRecipe) {
+  return {
+    title: p.title,
+    description: p.description,
+    cuisine: p.cuisine,
+    mealType: null,
+    servings: p.servings,
+    prepMin: p.prepMin,
+    cookMin: p.cookMin,
+    ingredients: p.ingredients,
+    steps: p.steps,
+    tags: [] as string[],
+  };
+}
+
+const view = (row: typeof t.imports.$inferSelect) => ({
+  id: row.id,
+  status: row.status === "confirmed" ? ("ready" as const) : row.status,
+  lowConfidence: row.lowConfidence,
+  draft: row.parsed ? (row.parsed as ReturnType<typeof toDraft>) : null,
+  sourceUrl: row.url,
+  existingRecipeId: row.existingRecipeId,
+  error: row.error,
+});
+
+export const importHandlers = (ctx: ApiContext) => ({
+  /** URL -> draft. Always previewed by the user before saving (PLAN.md 4.1 step 7). */
+  create: (req: Request) =>
+    handle(async () => {
+      const userId = await requireUser(ctx, req);
+      const { url } = await body(req, ImportRequest);
+
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const recent = await ctx.db.select({ at: t.imports.createdAt }).from(t.imports).where(eq(t.imports.userId, userId));
+      if (recent.filter((r) => r.at >= since).length >= DAILY_IMPORT_LIMIT) {
+        throw new HttpError(429, "rate_limited", "Daily import limit reached");
+      }
+
+      let canonical: string;
+      try {
+        canonical = canonicalUrl(url);
+      } catch {
+        throw new HttpError(400, "invalid_request", "Not a valid URL");
+      }
+      const [existing] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.canonicalUrl, canonical));
+      if (existing) {
+        const [row] = await ctx.db.insert(t.imports).values({ userId, url, status: "duplicate", existingRecipeId: existing.id }).returning();
+        return json(view(row!));
+      }
+
+      try {
+        const out = await importFromUrl(url, { fetchImpl: ctx.importer?.fetchImpl, resolve: ctx.importer?.resolve });
+        if (!out.ok) {
+          // The LLM fallback (flagged low confidence) plugs in here; until then we tell the user honestly.
+          const [row] = await ctx.db
+            .insert(t.imports)
+            .values({ userId, url, status: "failed", error: "We couldn't find a structured recipe on that page. You can type it in instead." })
+            .returning();
+          return json(view(row!));
+        }
+        const draft = toDraft(out.recipe);
+        const hash = exactHash(out.recipe.ingredients.map((i) => i.raw), out.recipe.steps);
+        const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, hash));
+        const [row] = await ctx.db
+          .insert(t.imports)
+          .values({
+            userId, url, parsed: draft, lowConfidence: out.recipe.lowConfidence,
+            status: dupe ? "duplicate" : "ready", existingRecipeId: dupe?.id ?? null,
+          })
+          .returning();
+        return json(view(row!));
+      } catch (e) {
+        const message = e instanceof UnsafeUrlError ? e.message : "We couldn't fetch that page.";
+        const [row] = await ctx.db.insert(t.imports).values({ userId, url, status: "failed", error: message }).returning();
+        return json(view(row!));
+      }
+    }),
+
+  confirm: (req: Request, importId: string) =>
+    handle(async () => {
+      const userId = await requireUser(ctx, req);
+      const [imp] = await ctx.db.select().from(t.imports).where(and(eq(t.imports.id, importId), eq(t.imports.userId, userId)));
+      if (!imp) throw new HttpError(404, "not_found", "Import not found");
+      if (imp.status !== "ready" || !imp.parsed) throw new HttpError(409, "not_ready", "This import can't be saved");
+
+      const { edits } = await body(req, ImportConfirm);
+      const merged = { ...(imp.parsed as ReturnType<typeof toDraft>), ...(edits ?? {}) };
+      if (merged.ingredients.length < 2 || merged.steps.length < 2) throw new HttpError(400, "invalid_request", "A recipe needs at least 2 ingredients and 2 steps");
+      const steps = ctx.importer?.rewriteSteps ? await ctx.importer.rewriteSteps(merged.steps) : merged.steps;
+
+      const contentHash = exactHash(merged.ingredients.map((i) => i.raw), steps);
+      const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
+      if (dupe) return json({ error: { code: "duplicate", message: "This exact recipe already exists", existingRecipeId: dupe.id } }, 409);
+
+      // Near-verbatim copies are published but flagged for a human, never blocked.
+      const others = await ctx.db.select({ steps: t.recipes.steps }).from(t.recipes).where(ne(t.recipes.status, "removed")).limit(2000);
+      const flagged = others.some((o) => isNearVerbatim(steps, o.steps));
+
+      let cuisineId: number | null = null;
+      if (merged.cuisine) {
+        const slug = merged.cuisine.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+        await ctx.db.insert(t.cuisines).values({ name: merged.cuisine.trim(), slug }).onConflictDoNothing();
+        const [c] = await ctx.db.select({ id: t.cuisines.id }).from(t.cuisines).where(eq(t.cuisines.slug, slug));
+        cuisineId = c?.id ?? null;
+      }
+      const host = new URL(imp.url).hostname.replace(/^www\./, "");
+      const [row] = await ctx.db
+        .insert(t.recipes)
+        .values({
+          // Never credit the importer (PLAN.md 4.3): authorId stays null.
+          authorId: null, importedBy: userId, sourceType: "imported",
+          sourceUrl: imp.url, canonicalUrl: canonicalUrl(imp.url), sourceSite: host,
+          title: merged.title, description: merged.description ?? null, cuisineId,
+          mealType: merged.mealType ?? null, servings: merged.servings ?? null,
+          prepMin: merged.prepMin ?? null, cookMin: merged.cookMin ?? null,
+          ingredients: merged.ingredients, steps, tags: merged.tags ?? [], contentHash, flaggedNearCopy: flagged,
+        })
+        .returning({ id: t.recipes.id });
+      await ctx.db.update(t.imports).set({ status: "confirmed", existingRecipeId: row!.id }).where(eq(t.imports.id, importId));
+      return json({ id: row!.id }, 201);
+    }),
+});

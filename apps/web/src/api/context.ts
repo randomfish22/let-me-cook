@@ -2,6 +2,13 @@ import type { Db } from "../db/types.js";
 import { HttpError } from "./http.js";
 
 export interface ApiContext {
+  /** Importer overrides, used by tests and to plug in an LLM step rewriter. */
+  importer?: {
+    fetchImpl?: typeof fetch;
+    resolve?: (host: string) => Promise<string[]>;
+    /** Rewrite steps in our own words (PLAN.md 4.1 step 5). Not provided: steps are stored as parsed. */
+    rewriteSteps?: (steps: string[]) => Promise<string[]>;
+  };
   db: Db;
   /** Returns the signed-in user's id, or null. Wired to Auth.js in the app, to a stub in tests. */
   getUserId(req: Request): Promise<string | null>;

@@ -39,11 +39,11 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
 
     async recipeInfo(recipeId): Promise<RecipeInfo | null> {
       const [r] = await db
-        .select({ id: t.recipes.id, authorId: t.recipes.authorId, sourceType: t.recipes.sourceType, status: t.recipes.status })
+        .select({ id: t.recipes.id, authorId: t.recipes.authorId, sourceType: t.recipes.sourceType, status: t.recipes.status, flagged: t.recipes.flaggedNearCopy })
         .from(t.recipes)
         .where(eq(t.recipes.id, recipeId));
       if (!r || r.status === "removed") return null;
-      return { recipeId: r.id, authorId: r.authorId, sourceType: r.sourceType, heldForReview: r.status === "held_for_review" };
+      return { recipeId: r.id, authorId: r.authorId, sourceType: r.sourceType, heldForReview: r.status === "held_for_review" || r.flagged };
     },
 
     async saveSession(userId, session, sessionId) {
