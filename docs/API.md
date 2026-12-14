@@ -34,7 +34,7 @@ Scores show `null` and the label "New" until a recipe has 3 ratings. Cost is alw
 ## Users, follows, lists, progress
 - `GET /users/:handle`, `GET /users/:handle/rankings?dimension&cuisine`, `PATCH /me`, `GET /me/feed`
 - `POST|DELETE /users/:handleOrId/follow`, `GET /users/:handleOrId/taste-match` (a handle or a user id both work)
-- `GET|POST /lists`, `POST|DELETE /lists/:id/items`
+- `GET|POST /lists`, `GET|DELETE /lists/:id`, `POST /lists/:id/items {recipeId}`, `DELETE /lists/:id/items/:recipeId` (Want to cook and Cooked exist for every user)
 - `GET /me/progress` returns points, tier, next tier and the recent ledger.
 
 ## Discovery
