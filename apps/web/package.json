@@ -11,11 +11,19 @@
     "@letmecook/contract": "workspace:*",
     "@letmecook/core": "workspace:*",
     "@letmecook/importer": "workspace:*",
-    "drizzle-orm": "^0.44.0"
+    "drizzle-orm": "^0.44.0",
+    "next": "^15.5.29",
+    "postgres": "^3.4.11",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "drizzle-kit": "^0.31.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
   }
