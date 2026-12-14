@@ -1,0 +1,164 @@
+import { ProfilePatch } from "@letmecook/contract";
+import { DEFAULT_TIERS, onFollow, onUnfollow, tasteMatch, tierProgress } from "@letmecook/core";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { drizzleRatingRepo } from "../db/ratingRepo.js";
+import * as t from "../db/schema.js";
+import { requireUser, type ApiContext } from "./context.js";
+import { HttpError, body, handle, json } from "./http.js";
+import { summaries } from "./recipes.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Accepts a user id or a handle, so the same URL shape works for profiles and follow actions. */
+async function resolveUserId(ctx: ApiContext, ref: string): Promise<string> {
+  if (UUID.test(ref)) return ref;
+  return (await userByHandle(ctx, ref)).id;
+}
+
+async function userByHandle(ctx: ApiContext, handleName: string) {
+  const [u] = await ctx.db.select().from(t.users).where(sql`lower(${t.users.handle}) = lower(${handleName})`);
+  if (!u) throw new HttpError(404, "not_found", "User not found");
+  return u;
+}
+
+async function scoreMap(ctx: ApiContext, userId: string): Promise<Map<string, number>> {
+  const rows = await ctx.db
+    .select({ id: t.userRankings.recipeId, score: t.userRankings.score })
+    .from(t.userRankings)
+    .where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.dimension, "taste")));
+  return new Map(rows.map((r) => [r.id, r.score]));
+}
+
+export const socialHandlers = (ctx: ApiContext) => ({
+  profile: (req: Request, handleName: string) =>
+    handle(async () => {
+      const u = await userByHandle(ctx, handleName);
+      const viewerId = await ctx.getUserId(req);
+      const [statsRows, followerRows, followingRows] = await Promise.all([
+        ctx.db.select().from(t.profilesStats).where(eq(t.profilesStats.userId, u.id)),
+        ctx.db.select({ n: sql<number>`count(*)::int` }).from(t.follows).where(eq(t.follows.followeeId, u.id)),
+        ctx.db.select({ n: sql<number>`count(*)::int` }).from(t.follows).where(eq(t.follows.followerId, u.id)),
+      ]);
+      const stats = statsRows[0];
+      const followers = followerRows[0]?.n ?? 0;
+      const following = followingRows[0]?.n ?? 0;
+      const tier = tierProgress(stats?.points ?? 0, DEFAULT_TIERS).tier;
+
+      let viewer = null;
+      if (viewerId && viewerId !== u.id) {
+        const [f] = await ctx.db.select({ id: t.follows.id }).from(t.follows).where(and(eq(t.follows.followerId, viewerId), eq(t.follows.followeeId, u.id)));
+        viewer = { follows: !!f, tasteMatch: tasteMatch(await scoreMap(ctx, viewerId), await scoreMap(ctx, u.id)).percent };
+      }
+      return json({
+        id: u.id, handle: u.handle, displayName: u.displayName, bio: u.bio, avatarUrl: u.avatarUrl,
+        points: stats?.points ?? 0, tier: { id: tier.id, name: tier.name }, followers, following, viewer,
+      });
+    }),
+
+  rankings: (req: Request, handleName: string) =>
+    handle(async () => {
+      const u = await userByHandle(ctx, handleName);
+      const url = new URL(req.url);
+      const dimension = url.searchParams.get("dimension") ?? "taste";
+      const cuisine = url.searchParams.get("cuisine");
+      if (dimension !== "taste" && dimension !== "ease") throw new HttpError(400, "invalid_request", "dimension must be taste or ease");
+      const viewerId = await ctx.getUserId(req);
+      if (u.listPrivacy === "private" && viewerId !== u.id) throw new HttpError(403, "private", "This list is private");
+      if (u.listPrivacy === "followers" && viewerId !== u.id) {
+        const [f] = viewerId
+          ? await ctx.db.select({ id: t.follows.id }).from(t.follows).where(and(eq(t.follows.followerId, viewerId), eq(t.follows.followeeId, u.id)))
+          : [];
+        if (!f) throw new HttpError(403, "private", "Only followers can see this list");
+      }
+      // A cuisine view is the overall ranking filtered by cuisine; users never re-rank per cuisine.
+      const conds = [eq(t.userRankings.userId, u.id), eq(t.userRankings.dimension, dimension)];
+      const rows = await ctx.db
+        .select({ id: t.userRankings.recipeId, score: t.userRankings.score })
+        .from(t.userRankings)
+        .innerJoin(t.recipes, eq(t.recipes.id, t.userRankings.recipeId))
+        .leftJoin(t.cuisines, eq(t.cuisines.id, t.recipes.cuisineId))
+        .where(and(...conds, cuisine ? eq(t.cuisines.slug, cuisine) : undefined))
+        .orderBy(t.userRankings.position);
+      const sums = await summaries(ctx, rows.map((r) => r.id));
+      const byId = new Map(sums.map((s) => [s.id, s]));
+      return json({ items: rows.map((r, i) => ({ rank: i, score: r.score, recipe: byId.get(r.id)! })), nextCursor: null });
+    }),
+
+  follow: (req: Request, ref: string) =>
+    handle(async () => {
+      const me = await requireUser(ctx, req);
+      const targetId = await resolveUserId(ctx, ref);
+      if (me === targetId) throw new HttpError(400, "invalid_request", "You can't follow yourself");
+      const [target] = await ctx.db.select({ id: t.users.id }).from(t.users).where(eq(t.users.id, targetId));
+      if (!target) throw new HttpError(404, "not_found", "User not found");
+      const [inserted] = await ctx.db.insert(t.follows).values({ followerId: me, followeeId: targetId }).onConflictDoNothing().returning({ id: t.follows.id });
+      if (inserted) {
+        // One payout per pair. A re-follow after an unfollow finds a prior ledger row and pays nothing.
+        const [prior] = await ctx.db
+          .select({ id: t.pointsLedger.id })
+          .from(t.pointsLedger)
+          .where(and(eq(t.pointsLedger.userId, targetId), eq(t.pointsLedger.reason, "new_follower"), eq(t.pointsLedger.refId, pairKey(me, targetId))));
+        const deltas = onFollow({ followerId: me, followeeId: targetId, followId: pairKey(me, targetId), alreadyPaid: !!prior });
+        await drizzleRatingRepo(ctx.db).appendLedger(deltas);
+      }
+      return json({ following: true });
+    }),
+
+  unfollow: (req: Request, ref: string) =>
+    handle(async () => {
+      const me = await requireUser(ctx, req);
+      const targetId = await resolveUserId(ctx, ref);
+      const removed = await ctx.db.delete(t.follows).where(and(eq(t.follows.followerId, me), eq(t.follows.followeeId, targetId))).returning({ id: t.follows.id });
+      if (removed.length) {
+        await drizzleRatingRepo(ctx.db).appendLedger(onUnfollow({ followerId: me, followeeId: targetId, followId: pairKey(me, targetId) }));
+      }
+      return json({ following: false });
+    }),
+
+  tasteMatch: (req: Request, ref: string) =>
+    handle(async () => {
+      const me = await requireUser(ctx, req);
+      const targetId = await resolveUserId(ctx, ref);
+      const m = tasteMatch(await scoreMap(ctx, me), await scoreMap(ctx, targetId));
+      return json({ overlap: m.overlap, percent: m.percent });
+    }),
+
+  updateMe: (req: Request) =>
+    handle(async () => {
+      const me = await requireUser(ctx, req);
+      const patch = await body(req, ProfilePatch);
+      if (Object.keys(patch).length) await ctx.db.update(t.users).set(patch).where(eq(t.users.id, me));
+      return json({ ok: true });
+    }),
+
+  /** Fan-out-on-read feed: followed users' recent rankings (PLAN.md 5.2). */
+  feed: (req: Request) =>
+    handle(async () => {
+      const me = await requireUser(ctx, req);
+      const followed = await ctx.db.select({ id: t.follows.followeeId }).from(t.follows).where(eq(t.follows.followerId, me));
+      const ids = followed.map((f) => f.id);
+      if (!ids.length) return json({ items: [], nextCursor: null });
+      const rows = await ctx.db
+        .select({
+          id: t.userRatings.id, at: t.userRatings.completedAt, handle: t.users.handle, displayName: t.users.displayName,
+          recipeId: t.recipes.id, title: t.recipes.title, rank: sql<number>`(select count(*)::int from ${t.userRankings} r where r.user_id = ${t.userRatings.userId} and r.dimension = 'taste' and r.position < (select position from ${t.userRankings} where user_id = ${t.userRatings.userId} and recipe_id = ${t.userRatings.recipeId} and dimension = 'taste'))`,
+        })
+        .from(t.userRatings)
+        .innerJoin(t.users, eq(t.users.id, t.userRatings.userId))
+        .innerJoin(t.recipes, eq(t.recipes.id, t.userRatings.recipeId))
+        .where(inArray(t.userRatings.userId, ids))
+        .orderBy(desc(t.userRatings.completedAt))
+        .limit(30);
+      return json({
+        items: rows.map((r) => ({
+          id: r.id, kind: "ranked" as const, at: r.at.toISOString(),
+          user: { handle: r.handle, displayName: r.displayName },
+          recipe: { id: r.recipeId, title: r.title },
+          text: `${r.displayName} ranked ${r.title} #${r.rank + 1} in Taste`,
+        })),
+        nextCursor: null,
+      });
+    }),
+});
+
+const pairKey = (a: string, b: string) => `${a}>${b}`;
