@@ -1,0 +1,193 @@
+import { RecipeInput, RecipeQuery, type RecipeSummary } from "@letmecook/contract";
+import { PRESETS, blend, dollarSigns, onRecipePublished, type Weights } from "@letmecook/core";
+import { exactHash } from "@letmecook/importer";
+import { and, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
+import { drizzleRatingRepo } from "../db/ratingRepo.js";
+import * as t from "../db/schema.js";
+import type { ApiContext } from "./context.js";
+import { requireUser } from "./context.js";
+import { HttpError, body, handle, json, query } from "./http.js";
+
+const MIN_RATINGS_TO_SHOW = 3;
+
+interface ScoreRow { dimension: "taste" | "ease" | "cost"; score: number; ratingCount: number }
+
+const display = (s: ScoreRow | undefined) => {
+  const count = s?.ratingCount ?? 0;
+  const visible = !!s && count >= MIN_RATINGS_TO_SHOW;
+  return { score: visible ? s.score : null, ratingCount: count, label: visible ? `${count} ratings` : "New" };
+};
+
+/** Load display-ready summaries for a set of recipe ids, in the given order. */
+export async function summaries(ctx: ApiContext, ids: string[]): Promise<RecipeSummary[]> {
+  if (!ids.length) return [];
+  const rows = await ctx.db
+    .select({ r: t.recipes, cuisine: t.cuisines.name, handle: t.users.handle, displayName: t.users.displayName })
+    .from(t.recipes)
+    .leftJoin(t.cuisines, eq(t.cuisines.id, t.recipes.cuisineId))
+    .leftJoin(t.users, eq(t.users.id, t.recipes.authorId))
+    .where(inArray(t.recipes.id, ids));
+  const scores = await ctx.db.select().from(t.recipeScores).where(inArray(t.recipeScores.recipeId, ids));
+  const byRecipe = new Map<string, ScoreRow[]>();
+  for (const s of scores) byRecipe.set(s.recipeId, [...(byRecipe.get(s.recipeId) ?? []), s]);
+  const byId = new Map(rows.map((x) => [x.r.id, x]));
+
+  return ids.flatMap((id) => {
+    const x = byId.get(id);
+    if (!x) return [];
+    const sc = byRecipe.get(id) ?? [];
+    const cost = sc.find((s) => s.dimension === "cost");
+    return [
+      {
+        id,
+        title: x.r.title,
+        cuisine: x.cuisine ?? null,
+        mealType: x.r.mealType,
+        totalMin: x.r.prepMin != null || x.r.cookMin != null ? (x.r.prepMin ?? 0) + (x.r.cookMin ?? 0) : null,
+        sourceType: x.r.sourceType,
+        sourceSite: x.r.sourceSite,
+        author: x.handle ? { handle: x.handle, displayName: x.displayName! } : null,
+        taste: display(sc.find((s) => s.dimension === "taste")),
+        ease: display(sc.find((s) => s.dimension === "ease")),
+        cost: cost && cost.ratingCount > 0 ? dollarSigns(cost.score) : null,
+        overall: null,
+      },
+    ];
+  });
+}
+
+export const recipeHandlers = (ctx: ApiContext) => ({
+  list: (req: Request) =>
+    handle(async () => {
+      const q = query(req, RecipeQuery);
+      const conds = [ne(t.recipes.status, "removed"), eq(t.recipes.status, "published")];
+      if (q.q) conds.push(or(ilike(t.recipes.title, `%${q.q}%`), sql`${t.recipes.tags} @> ARRAY[${q.q.toLowerCase()}]::text[]`)!);
+      if (q.cuisine) conds.push(sql`${t.recipes.cuisineId} = (select id from ${t.cuisines} where slug = ${q.cuisine})`);
+      if (q.mealType) conds.push(eq(t.recipes.mealType, q.mealType));
+      if (q.maxTotalMin) conds.push(sql`coalesce(${t.recipes.prepMin},0) + coalesce(${t.recipes.cookMin},0) <= ${q.maxTotalMin}`);
+
+      const candidates = await ctx.db
+        .select({ id: t.recipes.id })
+        .from(t.recipes)
+        .where(and(...conds))
+        .orderBy(desc(t.recipes.createdAt))
+        .limit(500);
+      let items = await summaries(ctx, candidates.map((c) => c.id));
+
+      const preset = q.preset ? PRESETS[q.preset].weights : null;
+      const weights: Weights | null =
+        q.sort === "blend" || preset || q.wTaste != null || q.wEase != null || q.wCost != null
+          ? (preset ?? { taste: q.wTaste ?? 0, ease: q.wEase ?? 0, cost: q.wCost ?? 0 })
+          : null;
+      const wantsThresholds = q.minTaste != null || q.minEase != null || q.maxPrice != null;
+
+      // Cost price level per recipe is needed for blending: read the stored averages directly.
+      const costRows = await ctx.db.select({ id: t.recipeScores.recipeId, level: t.recipeScores.score, n: t.recipeScores.ratingCount }).from(t.recipeScores).where(and(inArray(t.recipeScores.recipeId, items.map((i) => i.id)), eq(t.recipeScores.dimension, "cost")));
+      const level = new Map(costRows.filter((c) => c.n > 0).map((c) => [c.id, c.level]));
+
+      if (weights || wantsThresholds) {
+        const w = weights ?? { taste: 1, ease: 0, cost: 0 };
+        items = items
+          .map((i) => ({
+            ...i,
+            overall: blend({ taste: i.taste.score, ease: i.ease.score, priceLevel: level.get(i.id) ?? null }, w, {
+              minTaste: q.minTaste,
+              minEase: q.minEase,
+              maxPriceLevel: q.maxPrice,
+            }),
+          }))
+          .filter((i) => i.overall !== null);
+      }
+
+      const num = (x: number | null, dir: 1 | -1) => (x ?? -1) * dir;
+      if (weights) items.sort((a, b) => b.overall! - a.overall!);
+      else if (q.sort === "taste") items.sort((a, b) => num(b.taste.score, 1) - num(a.taste.score, 1));
+      else if (q.sort === "ease") items.sort((a, b) => num(b.ease.score, 1) - num(a.ease.score, 1));
+      else if (q.sort === "cost") items.sort((a, b) => (level.get(a.id) ?? 99) - (level.get(b.id) ?? 99));
+
+      const start = q.cursor ? Number(q.cursor) || 0 : 0;
+      const page = items.slice(start, start + q.limit);
+      return json({ items: page, nextCursor: start + q.limit < items.length ? String(start + q.limit) : null });
+    }),
+
+  detail: (req: Request, id: string) =>
+    handle(async () => {
+      const [row] = await ctx.db.select().from(t.recipes).where(eq(t.recipes.id, id));
+      if (!row || row.status === "removed") throw new HttpError(404, "not_found", "Recipe not found");
+      const [summary] = await summaries(ctx, [id]);
+      const userId = await ctx.getUserId(req);
+      let myRating = null;
+      if (userId) {
+        const [mine] = await ctx.db.select().from(t.userRatings).where(and(eq(t.userRatings.userId, userId), eq(t.userRatings.recipeId, id)));
+        if (mine) {
+          const rankings = await ctx.db.select().from(t.userRankings).where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.recipeId, id)));
+          const [vote] = await ctx.db.select().from(t.userCostVotes).where(and(eq(t.userCostVotes.userId, userId), eq(t.userCostVotes.recipeId, id)));
+          myRating = {
+            tasteBucket: mine.tasteBucket,
+            taste: rankings.find((r) => r.dimension === "taste")?.score ?? 0,
+            ease: rankings.find((r) => r.dimension === "ease")?.score ?? 0,
+            cost: vote ? dollarSigns(vote.priceLevel) : "",
+          };
+        }
+      }
+      return json({
+        ...summary!,
+        description: row.description,
+        servings: row.servings,
+        prepMin: row.prepMin,
+        cookMin: row.cookMin,
+        ingredients: row.ingredients,
+        steps: row.steps,
+        tags: row.tags,
+        sourceUrl: row.sourceUrl,
+        attribution: row.sourceSite ? `Original recipe at ${row.sourceSite}` : null,
+        myRating,
+      });
+    }),
+
+  create: (req: Request) =>
+    handle(async () => {
+      const userId = await requireUser(ctx, req);
+      const input = await body(req, RecipeInput);
+      const contentHash = exactHash(input.ingredients.map((i) => i.raw), input.steps);
+      const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
+      if (dupe) {
+        return json({ error: { code: "duplicate", message: "This exact recipe already exists", existingRecipeId: dupe.id } }, 409);
+      }
+      let cuisineId: number | null = null;
+      if (input.cuisine) {
+        const slug = input.cuisine.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+        await ctx.db.insert(t.cuisines).values({ name: input.cuisine.trim(), slug }).onConflictDoNothing();
+        const [c] = await ctx.db.select({ id: t.cuisines.id }).from(t.cuisines).where(eq(t.cuisines.slug, slug));
+        cuisineId = c?.id ?? null;
+      }
+      const [row] = await ctx.db
+        .insert(t.recipes)
+        .values({
+          authorId: userId,
+          sourceType: "original",
+          title: input.title,
+          description: input.description ?? null,
+          cuisineId,
+          mealType: input.mealType ?? null,
+          servings: input.servings ?? null,
+          prepMin: input.prepMin ?? null,
+          cookMin: input.cookMin ?? null,
+          ingredients: input.ingredients,
+          steps: input.steps,
+          tags: input.tags.map((x) => x.toLowerCase()),
+          contentHash,
+        })
+        .returning({ id: t.recipes.id });
+      const recipeId = row!.id;
+
+      const repo = drizzleRatingRepo(ctx.db);
+      const deltas = onRecipePublished({
+        recipe: { recipeId, authorId: userId, sourceType: "original" },
+        daily: await repo.dailyUsage(userId),
+        alreadyPaid: false,
+      });
+      await repo.appendLedger(deltas);
+      return json({ id: recipeId }, 201);
+    }),
+});
