@@ -1,0 +1,350 @@
+"use client";
+import { useState, useEffect, useRef, type ReactNode } from "react";
+import { api, Failure, created } from "../lib/api";
+import { useSession, SessionProvider, signOut } from "next-auth/react";
+import { usePathname } from "next/navigation";
+import { z } from "zod";
+import { Page, RecipeSummary, Privacy } from "@letmecook/contract";
+export function Shell({ children }: { children: ReactNode }) {
+  return (
+    <SessionProvider>
+      <Header />
+      {children}
+      <footer>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+      </footer>
+    </SessionProvider>
+  );
+}
+export function Header() {
+  const { status } = useSession();
+  const path = usePathname();
+  const links: Record<string, string> = {
+    "/": "Discover",
+    "/recipes": "Browse",
+  };
+  if (status === "authenticated")
+    Object.assign(links, {
+      "/feed": "Feed",
+      "/lists": "Lists",
+      "/import": "Import",
+      "/me/progress": "Progress",
+      "/settings": "Settings",
+    });
+  return (
+    <header>
+      <nav>
+        <a className="brand" href="/">
+          Let Me Cook<span>.</span>
+        </a>
+        <div className="links">
+          {Object.entries(links).map(([url, name]) => (
+            <a
+              key={url}
+              aria-current={path === url ? "page" : undefined}
+              href={url}
+            >
+              {name}
+            </a>
+          ))}
+        </div>
+        {status === "authenticated" ? (
+          <button onClick={() => signOut({ redirectTo: "/" })}>Sign out</button>
+        ) : (
+          <a className="btn" href="/signin">
+            Sign in
+          </a>
+        )}
+      </nav>
+    </header>
+  );
+}
+export function useTask() {
+  const [error, setError] = useState<Error>(),
+    [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  async function run(fn: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e : new Error("Please try again"));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  return {
+    run,
+    busy,
+    error,
+    notice: error ? (
+      <Banner error={error} />
+    ) : busy ? (
+      <p role="status">Working…</p>
+    ) : null,
+  };
+}
+function Banner({ error }: { error: Error }) {
+  return (
+    <p role="alert">
+      {error.message}{" "}
+      {error instanceof Failure && error.existingRecipeId && (
+        <a href={"/recipes/" + error.existingRecipeId}>View existing recipe</a>
+      )}
+    </p>
+  );
+}
+export function Load<S extends z.ZodTypeAny>({
+  path,
+  schema,
+  children,
+  hideForbidden = false,
+}: {
+  path: string;
+  schema: S;
+  children: (data: z.output<S>, refresh: () => void) => ReactNode;
+  hideForbidden?: boolean;
+}) {
+  const [result, set] = useState<{
+      path: string;
+      value?: z.output<S>;
+      error?: Error;
+    }>(),
+    [rev, bump] = useState(0);
+  const refresh = () => bump((v) => v + 1);
+  useEffect(() => {
+    let active = true;
+    // Let Strict Mode clean up its probe before requesting auto-created lists.
+    queueMicrotask(() => {
+      if (!active) return;
+      api(path, schema).then(
+        (value) => {
+          if (active) set({ path, value });
+        },
+        (error) => {
+          if (active) set({ path, error });
+        },
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [path, rev]);
+  if (!result || result.path !== path) return <p role="status">Loading…</p>;
+  if (result.error)
+    return hideForbidden &&
+      result.error instanceof Failure &&
+      ["forbidden", "unauthorized"].includes(result.error.code) ? null : (
+      <>
+        <Banner error={result.error} />
+        <button onClick={refresh}>Retry</button>
+      </>
+    );
+  return children(result.value!, refresh);
+}
+export function Attribution({ r }: { r: RecipeSummary }) {
+  return (
+    <small>
+      {r.author && <a href={"/u/" + r.author.handle}>{r.author.displayName}</a>}{" "}
+      {r.sourceType === "imported_verified" && "✓ Verified author "}{" "}
+      {r.sourceSite}
+    </small>
+  );
+}
+export function Scores({ r }: { r: RecipeSummary }) {
+  return (
+    <div className="scores">
+      {r.overall != null && <strong>Overall {r.overall.toFixed(1)}</strong>}
+      {(["taste", "ease"] as const).map((k) => (
+        <span key={k}>
+          {k} <b>{r[k].score?.toFixed(1) ?? r[k].label}</b>
+        </span>
+      ))}
+      <span>
+        Cost <b>{r.cost ?? "—"}</b>
+      </span>
+    </div>
+  );
+}
+export function Card({
+  r,
+  children,
+}: {
+  r: RecipeSummary;
+  children?: ReactNode;
+}) {
+  return (
+    <article>
+      <div className="meta">
+        {[
+          r.cuisine,
+          r.mealType,
+          r.totalMin != null ? r.totalMin + " min" : null,
+        ]
+          .filter(Boolean)
+          .join("  ·  ")}
+      </div>
+      <h3>
+        <a href={"/recipes/" + r.id}>{r.title}</a>
+      </h3>
+      <Attribution r={r} />
+      <Scores r={r} />
+      {children}
+    </article>
+  );
+}
+export function Cards({
+  path,
+  empty = "No recipes yet.",
+  infinite = false,
+}: {
+  path: string;
+  empty?: string;
+  infinite?: boolean;
+}) {
+  return <Results key={path} {...{ path, empty, infinite }} />;
+}
+function Results({
+  path,
+  empty,
+  infinite,
+}: {
+  path: string;
+  empty: string;
+  infinite: boolean;
+}) {
+  const [rows, set] = useState<RecipeSummary[]>([]),
+    [cursor, next] = useState<string | null>("");
+  const t = useTask(),
+    more = useRef<HTMLButtonElement>(null);
+  const [expanded, expand] = useState(false);
+  function fetchPage() {
+    if (cursor === null) return;
+    t.run(async () => {
+      const page = await api(
+        path +
+          (cursor
+            ? (path.includes("?") ? "&" : "?") +
+              "cursor=" +
+              encodeURIComponent(cursor)
+            : ""),
+        Page(RecipeSummary),
+      );
+      set((old) => old.concat(page.items));
+      next(page.nextCursor);
+    });
+  }
+  useEffect(() => {
+    fetchPage();
+  }, []);
+  useEffect(() => {
+    if (
+      !more.current ||
+      !cursor ||
+      !infinite ||
+      t.error ||
+      t.busy ||
+      !("IntersectionObserver" in window)
+    )
+      return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) fetchPage();
+    });
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [cursor, t.busy, t.error, infinite]);
+  return (
+    <>
+      <div className="grid">
+        {(infinite || expanded ? rows : rows.slice(0, 6)).map((r) => (
+          <Card key={r.id} r={r} />
+        ))}
+      </div>
+      {t.notice}
+      {!infinite && !expanded && rows.length > 6 && (
+        <button onClick={() => expand(true)}>
+          Show all {rows.length} recipes
+        </button>
+      )}
+      {cursor !== null
+        ? !t.busy && (
+            <button ref={more} onClick={fetchPage}>
+              {t.error ? "Retry" : "More recipes"}
+            </button>
+          )
+        : !rows.length && <p>{empty}</p>}
+    </>
+  );
+}
+export const cuisines =
+  "Italian Mexican Indian Japanese American Thai French Mediterranean Chinese Sandwich".split(
+    " ",
+  );
+export const meals = "breakfast lunch dinner snack dessert".split(" ");
+export function Visibility({ optional = false }) {
+  return (
+    <label>
+      Privacy
+      <select name="privacy">
+        {optional && <option value="">Keep current setting</option>}
+        {Privacy.options.map((p) => (
+          <option key={p}>{p}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+export function Report({
+  targetType,
+  targetId,
+}: {
+  targetType: "recipe" | "user";
+  targetId: string;
+}) {
+  const t = useTask(),
+    [done, set] = useState(false);
+  return done ? (
+    <p>Report sent</p>
+  ) : (
+    <details>
+      <summary>Report {targetType}</summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          t.run(async () => {
+            await api("/reports", created, {
+              targetType,
+              targetId,
+              reason: String(data.get("reason")).toLowerCase(),
+              details: data.get("details") || undefined,
+            });
+            set(true);
+          });
+        }}
+      >
+        <label>
+          Reason
+          <select name="reason">
+            <option>Spam</option>
+            <option>Copyright</option>
+            <option>Abuse</option>
+            <option>Inaccurate</option>
+            <option>Other</option>
+          </select>
+        </label>
+        <label>
+          Details
+          <textarea maxLength={1000} name="details" />
+        </label>
+        <button disabled={t.busy}>Send report</button>
+        {t.notice}
+      </form>
+    </details>
+  );
+}
