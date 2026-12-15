@@ -1,0 +1,155 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useSession } from "next-auth/react";
+import {
+  RatingStep,
+  RatingAnswer,
+  RankedDimension,
+  RecipeSummary,
+} from "@letmecook/contract";
+import type { z } from "zod";
+import { api } from "../../../../lib/api";
+import { Load, useTask } from "../../../../components/shared";
+export default function Rate() {
+  const { id } = useParams<{ id: string }>(),
+    { data, status } = useSession();
+  useEffect(() => {
+    if (status === "unauthenticated") location.replace("/signin");
+  }, [status]);
+  return (
+    <main className="narrow">
+      {data?.user?.id && (
+        <Load path={"/recipes/" + id} schema={RecipeSummary}>
+          {(r) => <Wizard key={id} recipe={r} user={data.user!.id!} />}
+        </Load>
+      )}
+    </main>
+  );
+}
+function Wizard({ recipe, user }: { recipe: RecipeSummary; user: string }) {
+  const [step, set] = useState<z.infer<typeof RatingStep>>(),
+    t = useTask();
+  const dimension = RankedDimension.safeParse(
+    new URLSearchParams(location.search).get("dimension"),
+  ).data;
+  const key = ["rating", user, recipe.id, dimension].join(":");
+  function update(s: z.infer<typeof RatingStep>) {
+    set(s);
+    if (s.prompt.type === "complete") sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(s));
+  }
+  function begin() {
+    t.run(async () => {
+      update(
+        dimension
+          ? await api("/ratings/" + recipe.id + "/rerank", RatingStep, {
+              dimension,
+            })
+          : await api("/ratings/start", RatingStep, { recipeId: recipe.id }),
+      );
+    });
+  }
+  useEffect(() => {
+    const saved = RatingStep.safeParse(
+      JSON.parse(sessionStorage.getItem(key) || "null"),
+    );
+    if (saved.success) set(saved.data);
+    else begin();
+  }, [key]);
+  function answer(answer: z.infer<typeof RatingAnswer>) {
+    t.run(async () =>
+      update(
+        await api("/ratings/answer", RatingStep, {
+          sessionId: step?.sessionId,
+          answer,
+        }),
+      ),
+    );
+  }
+  const p = step?.prompt;
+  return (
+    <>
+      <div className="meta">{recipe.title}</div>
+      {step && (
+        <progress
+          aria-label="Rating progress"
+          value={step.progress.done}
+          max={step.progress.total || 1}
+        />
+      )}
+      <fieldset disabled={t.busy}>
+        {p?.type === "bucket" && (
+          <>
+            <h1>{p.question}</h1>
+            {p.options.map((o) => (
+              <button
+                key={o.value}
+                onClick={() => answer({ type: "bucket", bucket: o.value })}
+              >
+                {o.label}
+              </button>
+            ))}
+          </>
+        )}
+        {p?.type === "compare" && (
+          <>
+            <h1>
+              {p.dimension === "taste"
+                ? "Which tasted better?"
+                : "Which was easier?"}
+            </h1>
+            <p>{p.hint}</p>
+            {(["better", "worse", "tie", "skip"] as const).map((choice, i) => (
+              <button
+                key={choice}
+                onClick={() => answer({ type: "compare", answer: choice })}
+              >
+                {
+                  [
+                    p.recipe.title,
+                    p.against.title,
+                    "Tie · Too tough to call",
+                    "Skip",
+                  ][i]
+                }
+              </button>
+            ))}
+          </>
+        )}
+        {p?.type === "cost" && (
+          <>
+            <h1>How much did it cost?</h1>
+            <p>{p.hint}</p>
+            {p.options.map((o) => (
+              <button
+                key={o.value}
+                onClick={() => answer({ type: "cost", level: o.value })}
+              >
+                {o.display} · {o.label}
+              </button>
+            ))}
+          </>
+        )}
+        {p?.type === "complete" && (
+          <>
+            <h1>Rating saved</h1>
+            <p>
+              Taste {p.taste.toFixed(1)} · Ease {p.ease?.toFixed(1) ?? "—"} ·
+              Cost {p.cost ?? "—"}
+            </p>
+            <strong>
+              {p.pointsEarned} {p.pointsEarned === 1 ? "point" : "points"}{" "}
+              earned
+            </strong>
+          </>
+        )}
+      </fieldset>
+      {t.notice}
+      {t.error && <button onClick={begin}>Start over</button>}{" "}
+      <a href={"/recipes/" + recipe.id}>
+        {p?.type === "complete" ? "Back to recipe" : "Leave and finish later"}
+      </a>
+    </>
+  );
+}
