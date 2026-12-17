@@ -1,25 +1,13 @@
 import { ListCreate } from "@letmecook/contract";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { ensureBuiltInLists } from "../db/builtInLists.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
 import { summaries } from "./recipes.js";
 
 const ItemBody = z.object({ recipeId: z.string().uuid() });
-const KINDS = [
-  { kind: "want_to_cook" as const, name: "Want to cook" },
-  { kind: "cooked" as const, name: "Cooked" },
-];
-
-/** Every user gets the two built-in lists on first use (PLAN.md 5.1). */
-async function ensureDefaults(ctx: ApiContext, userId: string) {
-  const have = await ctx.db.select({ kind: t.userLists.kind }).from(t.userLists).where(eq(t.userLists.userId, userId));
-  for (const d of KINDS) {
-    if (!have.some((h) => h.kind === d.kind)) await ctx.db.insert(t.userLists).values({ userId, name: d.name, kind: d.kind });
-  }
-}
-
 async function ownList(ctx: ApiContext, userId: string, listId: string) {
   const [l] = await ctx.db.select().from(t.userLists).where(and(eq(t.userLists.id, listId), eq(t.userLists.userId, userId)));
   if (!l) throw new HttpError(404, "not_found", "List not found");
@@ -30,7 +18,7 @@ export const listHandlers = (ctx: ApiContext) => ({
   index: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
-      await ensureDefaults(ctx, userId);
+      await ensureBuiltInLists(ctx.db, userId);
       const rows = await ctx.db
         .select({ id: t.userLists.id, name: t.userLists.name, kind: t.userLists.kind, privacy: t.userLists.privacy, count: sql<number>`(select count(*)::int from ${t.listItems} where ${t.listItems.listId} = ${t.userLists.id})` })
         .from(t.userLists)

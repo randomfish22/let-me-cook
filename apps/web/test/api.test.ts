@@ -2,6 +2,8 @@ import { RatingStep, RecipeDetail, RecipeSummary } from "@letmecook/contract";
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ApiContext } from "../src/api/context.js";
+import { discoverHandlers } from "../src/api/discover.js";
+import { listHandlers } from "../src/api/lists.js";
 import { progressHandlers } from "../src/api/progress.js";
 import { ratingHandlers } from "../src/api/ratings.js";
 import { recipeHandlers } from "../src/api/recipes.js";
@@ -110,5 +112,26 @@ describe("API handlers", () => {
     const h = ratingHandlers(ctx);
     const res = await h.start(post("/x", u.id, { recipeId: "00000000-0000-0000-0000-000000000000" }));
     expect(res.status).toBe(404);
+  });
+  it("finishing a rating adds the recipe to Cooked and takes it off Want to cook", async () => {
+    const author = await makeUser(db);
+    const cook = await makeUser(db);
+    const { id } = await (await recipeHandlers(ctx).create(post("/r", author.id, recipeBody("Gamma")))).json();
+    const l = listHandlers(ctx);
+    const lists = (await (await l.index(get("/lists", cook.id))).json()).items as { id: string; kind: string }[];
+    const want = lists.find((x) => x.kind === "want_to_cook")!.id;
+    const cooked = lists.find((x) => x.kind === "cooked")!.id;
+    await l.addItem(post(`/lists/${want}/items`, cook.id, { recipeId: id }), want);
+    await rate(cook.id, id, "loved");
+    const items = async (listId: string) => ((await (await l.show(get(`/lists/${listId}`, cook.id), listId)).json()).items as { id: string }[]).map((r) => r.id);
+    expect(await items(cooked)).toContain(id);
+    expect(await items(want)).not.toContain(id);
+  });
+
+  it("trending shows a brand-new recipe before anyone rates it", async () => {
+    const author = await makeUser(db);
+    const { id } = await (await recipeHandlers(ctx).create(post("/r", author.id, recipeBody("Delta")))).json();
+    const ids = ((await (await discoverHandlers(ctx).trending()).json()).items as { id: string }[]).map((r) => r.id);
+    expect(ids).toContain(id);
   });
 });

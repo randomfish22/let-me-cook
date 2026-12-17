@@ -13,6 +13,7 @@ import {
 } from "@letmecook/core";
 import type { RatingRepo, RatingResultRow } from "../services/ratings.js";
 import * as t from "./schema.js";
+import { markCooked } from "./builtInLists.js";
 import { enqueueOrRun } from "../server/jobs.js";
 import type { Db } from "./types.js";
 
@@ -108,6 +109,7 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
             .returning({ id: t.userRatings.id });
           ratingId = ins!.id;
         }
+        await markCooked(tx, row.userId, row.recipeId);
         return {
           ratingId,
           previousTasteBucket: (existing?.tasteBucket as TasteBucket | undefined) ?? null,

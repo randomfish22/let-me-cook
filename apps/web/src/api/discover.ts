@@ -7,6 +7,9 @@ import { HttpError, handle, json } from "./http.js";
 import { summaries } from "./recipes.js";
 
 const HALF_LIFE_DAYS = 7;
+const NEW_HALF_LIFE_DAYS = 3;
+const NEW_BOOST = 3;
+const DAY = 24 * 60 * 60 * 1000;
 const page = async (ctx: ApiContext, ids: string[]) => json({ items: await summaries(ctx, ids), nextCursor: null });
 
 /** Recipes the viewer has not rated yet. */
@@ -16,22 +19,58 @@ async function unrated(ctx: ApiContext, userId: string): Promise<Set<string>> {
 }
 
 export const discoverHandlers = (ctx: ApiContext) => ({
-  /** Recent rating velocity, time-decayed (PLAN.md 5.3.2). */
+  /**
+   * Trending (PLAN.md 5.3.2), built to work while the catalog is small:
+   * - each rating in the last 30 days adds 1, halving every 7 days;
+   * - each save to Want to cook or a custom list adds 0.5, same decay;
+   * - a recipe published in the last 14 days gets a newness boost of 3,
+   *   halving every 3 days, so new imports show up before anyone rates them;
+   * - if that still gives fewer than 20, the newest recipes fill the rest.
+   */
   trending: () =>
     handle(async () => {
-      const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      const rows = await ctx.db
-        .select({
-          id: t.userRatings.recipeId,
-          weight: sql<number>`sum(power(0.5, extract(epoch from (now() - ${t.userRatings.completedAt})) / (86400.0 * ${HALF_LIFE_DAYS})))::float8`,
-        })
-        .from(t.userRatings)
-        .innerJoin(t.recipes, and(eq(t.recipes.id, t.userRatings.recipeId), eq(t.recipes.status, "published")))
-        .where(gte(t.userRatings.completedAt, since))
-        .groupBy(t.userRatings.recipeId)
-        .orderBy(desc(sql`2`))
-        .limit(20);
-      return page(ctx, rows.map((r) => r.id));
+      const decay = (col: unknown, halfLifeDays: number) =>
+        sql<number>`sum(power(0.5, extract(epoch from (now() - ${col})) / (86400.0 * ${halfLifeDays})))::float8`;
+      const since = new Date(Date.now() - 30 * DAY);
+      const published = eq(t.recipes.status, "published");
+      const [ratings, saves, fresh] = await Promise.all([
+        ctx.db
+          .select({ id: t.userRatings.recipeId, w: decay(t.userRatings.completedAt, HALF_LIFE_DAYS) })
+          .from(t.userRatings)
+          .innerJoin(t.recipes, and(eq(t.recipes.id, t.userRatings.recipeId), published))
+          .where(gte(t.userRatings.completedAt, since))
+          .groupBy(t.userRatings.recipeId),
+        ctx.db
+          .select({ id: t.listItems.recipeId, w: decay(t.listItems.addedAt, HALF_LIFE_DAYS) })
+          .from(t.listItems)
+          .innerJoin(t.userLists, and(eq(t.userLists.id, t.listItems.listId), ne(t.userLists.kind, "cooked")))
+          .innerJoin(t.recipes, and(eq(t.recipes.id, t.listItems.recipeId), published))
+          .where(gte(t.listItems.addedAt, since))
+          .groupBy(t.listItems.recipeId),
+        ctx.db
+          .select({ id: t.recipes.id, w: decay(t.recipes.createdAt, NEW_HALF_LIFE_DAYS) })
+          .from(t.recipes)
+          .where(and(published, gte(t.recipes.createdAt, new Date(Date.now() - 14 * DAY))))
+          .groupBy(t.recipes.id),
+      ]);
+      const score = new Map<string, number>();
+      const add = (rows: { id: string; w: number }[], factor: number) => {
+        for (const r of rows) score.set(r.id, (score.get(r.id) ?? 0) + factor * r.w);
+      };
+      add(ratings, 1);
+      add(saves, 0.5);
+      add(fresh, NEW_BOOST);
+      const ids = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, 20);
+      if (ids.length < 20) {
+        const newest = await ctx.db
+          .select({ id: t.recipes.id })
+          .from(t.recipes)
+          .where(published)
+          .orderBy(desc(t.recipes.createdAt))
+          .limit(40);
+        for (const n of newest) if (ids.length < 20 && !ids.includes(n.id)) ids.push(n.id);
+      }
+      return page(ctx, ids);
     }),
 
   /** Top-ranked by people you follow (PLAN.md 5.3.3). */
