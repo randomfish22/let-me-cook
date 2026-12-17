@@ -85,10 +85,8 @@ export function Editor({
             cookMin: num("cookMin"),
             ingredients,
             steps: f.getAll("Step").map((s) => String(s).trim()),
-            tags: value("tags")
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean),
+            // No tags field for now; keep any the recipe already has.
+            tags: initial?.tags ?? [],
           });
           if (!parsed.success)
             throw Error(
@@ -147,17 +145,21 @@ export function Editor({
         </datalist>
         <label>
           Meal type
-          <input
-            name="mealType"
-            list="meals"
-            defaultValue={initial?.mealType ?? ""}
-          />
+          {/* A fixed list, so the Search meal filter always matches. */}
+          <select name="mealType" defaultValue={initial?.mealType ?? ""}>
+            <option value="">Choose one</option>
+            {[
+              ...meals,
+              ...(initial?.mealType && !meals.includes(initial.mealType)
+                ? [initial.mealType]
+                : []),
+            ].map((m) => (
+              <option key={m} value={m}>
+                {m[0]!.toUpperCase() + m.slice(1)}
+              </option>
+            ))}
+          </select>
         </label>
-        <datalist id="meals">
-          {meals.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </datalist>
         {(["servings", "prepMin", "cookMin"] as const).map((k, i) => (
           <label key={k}>
             {["Servings", "Prep minutes", "Cook minutes"][i]}
@@ -175,10 +177,6 @@ export function Editor({
         initial={initial?.ingredients.map((i) => i.raw) ?? []}
       />
       <Rows name="Step" initial={initial?.steps ?? []} />
-      <label>
-        Tags, separated by commas
-        <input name="tags" defaultValue={initial?.tags.join(", ")} />
-      </label>
       {t.notice}
       <button disabled={t.busy}>
         {id ? "Save changes" : draft ? "Confirm import" : "Publish recipe"}
