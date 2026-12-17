@@ -9,7 +9,7 @@ export default function Home() {
         <div>
           <div className="meta">Let Me Cook • Discover</div>
           <h1>What’s cooking?</h1>
-          <form className="row" action="/recipes">
+          <form className="row" action="/search">
             <input
               name="q"
               aria-label="Search recipes"
@@ -64,7 +64,7 @@ export default function Home() {
       </section>
       <div className="row">
         <h2>Trending now</h2>
-        <a href="/recipes">Browse all →</a>
+        <a href="/search">Search all →</a>
       </div>
       <Cards path="/discover/trending" />
       {status === "authenticated" && (

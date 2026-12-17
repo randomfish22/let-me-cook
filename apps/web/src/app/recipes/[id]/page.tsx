@@ -98,7 +98,7 @@ export default function Recipe() {
                         {l.name}
                       </button>
                     ))}
-                    <a href="/lists">Manage lists</a>
+                    <a href="/profile?tab=lists">Manage lists</a>
                   </div>
                 )}
               </Load>

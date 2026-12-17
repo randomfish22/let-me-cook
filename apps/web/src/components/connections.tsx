@@ -2,6 +2,7 @@
 import { useParams } from "next/navigation";
 import { Page, UserProfile } from "@letmecook/contract";
 import { Load } from "./shared";
+import { FOLLOW } from "../lib/labels";
 const users = Page(
   UserProfile.pick({
     id: true,
@@ -10,12 +11,12 @@ const users = Page(
     avatarUrl: true,
   }),
 );
-export function Connections({ kind }: { kind: string }) {
+export function Connections({ kind }: { kind: "followers" | "following" }) {
   const { handle } = useParams<{ handle: string }>();
   return (
     <main className="editor">
       <a href={"/u/" + handle}>@{handle}</a>
-      <h1>{kind}</h1>
+      <h1>{FOLLOW[kind]}</h1>
       <Load
         path={"/users/" + encodeURIComponent(handle) + "/" + kind}
         schema={users}

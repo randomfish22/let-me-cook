@@ -21,7 +21,7 @@ export default function Feed() {
           ) : (
             <p>
               Follow cooks to see their activity.{" "}
-              <a href="/recipes">Browse recipes</a>
+              <a href="/search">Search recipes</a>
             </p>
           )
         }

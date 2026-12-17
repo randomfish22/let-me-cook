@@ -4,7 +4,7 @@ All paths below use `/api/v1`. These are proposals only.
 
 | Method and path | Request | Proposed response | Reason and current UI |
 | --- | --- | --- | --- |
-| GET /me | Session cookie | UserProfile plus listPrivacy | Link the header to the signed-in profile and prefill settings. Currently the header links to settings and blank fields leave values unchanged. |
+| GET /me | Session cookie | UserProfile plus listPrivacy | **Highest priority.** The Profile page calls GET /me for your name, handle, Regulars and Go-tos counts, your own ratings (via /users/:handle/rankings) and the follow lists. Without it, Profile shows lists, cooked recipes and progress, but no personal scores or people. Also prefills settings. |
 | GET /users/:handle/lists and GET /users/:handle/lists/:id | Optional cursor | Page(ListSummary) and Page(RecipeSummary) with viewer visibility enforced | Show other cooks’ visible lists. Only owner lists are supported today. |
 | PATCH /me/rankings | { dimension, recipeId, beforeRecipeId: string or null } | Page(RankedEntry) | Allow drag reordering with server scores. The recipe page offers Re-rank. |
 | GET /recipes/options | None | { cuisines: [{name, slug}], mealTypes: string[] } | Replace the short seeded filter choices and include newly published cuisines. |
@@ -17,3 +17,8 @@ All paths below use `/api/v1`. These are proposals only.
 | GET /imports/:id | Session cookie | ImportDraft | Poll a pending draft without posting a second import. The current synchronous handler returns finished results. |
 | GET /domain-claims | Session cookie | Page(DomainClaim) | Return to verification or bulk import after leaving the page. The wizard currently holds the claim in page state. |
 | GET /lists | Session cookie, including concurrent first visits | Page(ListSummary) with exactly one list per built-in kind | Concurrent reads created duplicate built-in lists during mobile testing. The UI avoids the development double request, but the API should enforce uniqueness across tabs. |
+| GET /users | q (name or handle prefix), optional cursor | Page(UserProfile subset: id, handle, displayName, avatarUrl, tier, followers) | Search for cooks by name. Search > Cooks only finds an exact handle today, through GET /users/:handle. |
+| GET /recipes | Existing filters plus total in the response | Page(RecipeSummary) plus total: number | Show "1,240 Thai recipes" and how much each filter narrows them. Search shows results without a count today. |
+| GET /recipes | q plus repeatable within=term | Page(RecipeSummary) matching every term | Let people search inside results, for example Thai, then "curry", then "coconut". Search turns a typed cuisine into a cuisine filter so one text term stays free, but only one text term is possible. |
+| GET /me/ratings | Session cookie, optional cursor | Page({ recipe: RecipeSummary, taste, ease, cost, ratedAt }) | Show cooked history with your taste, ease and cost and the date you cooked it. Profile joins the Cooked list with your taste and ease rankings, so cost and dates are missing. |
+| GET /lists/:id | Session cookie | Page(RecipeSummary plus mine: { cooked: boolean, taste, ease } or null) | Filter a list by cooked before or not cooked yet. Profile works this out by loading the Cooked list and your rankings alongside each list. |

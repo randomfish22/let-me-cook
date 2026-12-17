@@ -370,3 +370,95 @@ li::marker {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* Four-section layout: tabs, profile header, search refinements */
+.links a {
+  font-weight: 700;
+}
+.tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  margin-block: 18px 22px;
+  overflow-x: auto;
+}
+.tabs button {
+  background: none;
+  color: var(--ink);
+  border-radius: 12px 12px 0 0;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.tabs [aria-selected="true"] {
+  border-bottom-color: var(--red);
+  color: var(--red);
+  background: none;
+}
+.tabs button:hover {
+  background: #efeae0;
+  color: var(--ink);
+}
+.hint {
+  color: #6b5e4e;
+  font-size: 0.92rem;
+}
+h2.label {
+  font-size: 1rem;
+  margin-bottom: -6px;
+}
+.active-filters button {
+  background: #e1ecda;
+  color: #244e36;
+  border-color: transparent;
+}
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 20px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px;
+}
+.identity h1 {
+  margin: 4px 0;
+}
+.identity-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 220px;
+}
+.identity-side progress {
+  width: 100%;
+}
+.mine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 0.84rem;
+}
+.mine b {
+  background: #fce3cb;
+  color: #813810;
+  padding: 4px 9px;
+  border-radius: 10px;
+}
+button.quiet {
+  background: none;
+  color: var(--red);
+  border: 1px solid var(--line);
+}
+.split {
+  display: grid;
+  gap: 24px;
+}
+@media (min-width: 760px) {
+  .split {
+    grid-template-columns: 1fr 1fr;
+  }
+}

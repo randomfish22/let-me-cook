@@ -11,6 +11,7 @@ import {
   Card,
 } from "../../../components/shared";
 import { api } from "../../../lib/api";
+import { FOLLOW } from "../../../lib/labels";
 const match = z.object({ overlap: z.number(), percent: z.number().nullable() });
 export default function Profile() {
   const { handle } = useParams<{ handle: string }>(),
@@ -30,10 +31,10 @@ export default function Profile() {
             {u.points === 1 ? "point" : "points"}
             <div className="row">
               <a href={"/u/" + u.handle + "/followers"}>
-                {u.followers} followers
+                {u.followers} {FOLLOW.followers}
               </a>
               <a href={"/u/" + u.handle + "/following"}>
-                {u.following} following
+                {u.following} {FOLLOW.following}
               </a>
               {u.viewer && (
                 <button
@@ -50,7 +51,7 @@ export default function Profile() {
                     })
                   }
                 >
-                  {u.viewer.follows ? "Unfollow" : "Follow"}
+                  {u.viewer.follows ? FOLLOW.unfollow : FOLLOW.follow}
                 </button>
               )}
             </div>

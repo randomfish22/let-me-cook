@@ -17,21 +17,31 @@ export function Shell({ children }: { children: ReactNode }) {
     </SessionProvider>
   );
 }
+const sections = [
+  { url: "/", name: "Discover", match: ["/"], auth: false },
+  { url: "/search", name: "Search", match: ["/search", "/recipes"], auth: false },
+  { url: "/cook", name: "Cook", match: ["/cook", "/import", "/claim"], auth: true },
+  {
+    url: "/profile",
+    name: "Profile",
+    match: ["/profile", "/lists", "/me", "/feed", "/settings"],
+    auth: true,
+  },
+];
+function isCurrent(path: string, match: string[]) {
+  return match.some((m) =>
+    m === "/" ? path === "/" : path === m || path.startsWith(m + "/"),
+  );
+}
 export function Header() {
   const { status } = useSession();
-  const path = usePathname();
-  const links: Record<string, string> = {
-    "/": "Discover",
-    "/recipes": "Browse",
-  };
-  if (status === "authenticated")
-    Object.assign(links, {
-      "/feed": "Feed",
-      "/lists": "Lists",
-      "/import": "Import",
-      "/me/progress": "Progress",
-      "/settings": "Settings",
-    });
+  const path = usePathname() ?? "/";
+  const signedIn = status === "authenticated";
+  // Recipe pages and their editors belong to Search, except the writer.
+  const current =
+    path === "/recipes/new"
+      ? "Cook"
+      : sections.find((s) => isCurrent(path, s.match))?.name;
   return (
     <header>
       <nav>
@@ -39,17 +49,17 @@ export function Header() {
           Let Me Cook<span>.</span>
         </a>
         <div className="links">
-          {Object.entries(links).map(([url, name]) => (
+          {sections.map((s) => (
             <a
-              key={url}
-              aria-current={path === url ? "page" : undefined}
-              href={url}
+              key={s.url}
+              aria-current={current === s.name ? "page" : undefined}
+              href={s.auth && !signedIn ? "/signin" : s.url}
             >
-              {name}
+              {s.name}
             </a>
           ))}
         </div>
-        {status === "authenticated" ? (
+        {signedIn ? (
           <button onClick={() => signOut({ redirectTo: "/" })}>Sign out</button>
         ) : (
           <a className="btn" href="/signin">
