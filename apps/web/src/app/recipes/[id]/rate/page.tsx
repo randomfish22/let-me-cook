@@ -150,6 +150,12 @@ function Wizard({ recipe, user }: { recipe: RecipeSummary; user: string }) {
       <a href={"/recipes/" + recipe.id}>
         {p?.type === "complete" ? "Back to recipe" : "Leave and finish later"}
       </a>
+      {p?.type === "complete" && (
+        <>
+          {" · "}
+          <a href="/profile?tab=cooked">See it in Cooked</a>
+        </>
+      )}
     </>
   );
 }

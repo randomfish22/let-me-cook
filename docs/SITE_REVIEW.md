@@ -1,0 +1,73 @@
+# Let Me Cook site review
+
+Written 2026-12-17, against branch `feat/four-section-nav`. I reviewed the code page by page, without clicking through a running copy, so anything visual still needs a look on the local site.
+
+Priorities: **P1** blocks launch or breaks a core flow. **P2** is a clear improvement worth doing soon. **P3** is polish.
+
+## How the pages connect today
+
+```
+Top bar:  Discover ── Search ── Cook ── Profile           (Sign in / Sign out)
+
+Discover ─ Trending, Friends' picks (→ Feed), For you ─────┐
+Search ─ Recipes (rank by Tasty / Easy / Cheap, filters)   ├─→ Recipe page
+       └ Cooks (exact @handle) → Public profile            │     ├ Rate it → rating wizard → See it in Cooked
+Cook ─ Import from a link → review → publish ──────────────┤     ├ ☆ Want to cook
+     └ Write your own (photos, dietary) → publish ─────────┘     ├ + Add to list (pick one or make one)
+                                                                 ├ Edit (author)
+Profile ─ Cooked (your scores) │ Lists (Want to cook first,      ├ Similar recipes
+          then yours)          │ Training (rank ladder, points)  └ Report
+        └ My Regulars / Go-tos counts → follower pages
+        └ Edit profile → Settings
+Public profile /u/handle ─ Cooked (Tastiest / Easiest), follow button, taste match
+```
+
+Old addresses (/recipes, /import, /recipes/new, /lists, /me/progress) now redirect to their new homes.
+
+## What I fixed tonight
+
+- **Discover errors.** The cause: the newest database changes (the photo and dietary columns) weren't applied locally, so every recipe lookup failed. Now:
+  - local dev applies new migrations when the server starts (turn off with `AUTO_MIGRATE=0`);
+  - a missing-column error comes back as "the database needs an update" instead of "Something went wrong";
+  - Discover sections show a soft note instead of a red error.
+- **Feed** had lost its only link when the Go-tos tab was removed. Friends' picks now links to it.
+- **After rating,** the finish screen links to your Cooked list.
+
+## P1: before real users
+
+1. **Recipe pages can't be shared well.** Every page renders in the browser (`"use client"`), so link previews, search engines and social shares see an empty shell. Make the recipe page and the public profile server-rendered, with a title, description, cover photo (Open Graph) and recipe structured data (JSON-LD `Recipe`). This is the biggest growth lever for a recipe site.
+2. **Edit shows for everyone who's signed in.** The server refuses non-authors, but the button misleads. Add `canEdit` to the recipe response (already in UI_API_REQUESTS.md) and hide the button otherwise.
+3. **Sign-in drops you on the home page.** Both the magic link and Google send you to `/`, and a 401 sends you to `/signin` without remembering where you were. Pass a `callbackUrl`, so tapping ☆ Want to cook or Rate it while signed out brings you back to that recipe afterwards.
+4. **Photo storage before launch.** Photos live in Postgres, which is fine for local and early testing. Before real traffic, move the bytes to object storage (Vercel Blob or Cloudflare R2) behind the same `/photos/:id` address, and serve resized variants for cards.
+5. **No auto-tagging yet.** The tags field is gone, but nothing creates tags, so search only matches titles. Server-side tags from ingredients, cuisine, meal type, time and dietary labels (logged in UI_API_REQUESTS.md).
+6. **No 404 or error pages.** Add `app/not-found.tsx` and `app/error.tsx` in the site's style, with links back to Discover and Search.
+
+## P2: soon
+
+7. **New-user onboarding.** A first visit to Profile shows empty tabs. Add a "Rate 3 recipes you've cooked" starter on Discover that unlocks For you, and explain Want to cook and Training in one line each.
+8. **Settings should prefill.** GET /me exists now, so Settings can show your current name, bio and privacy instead of blank boxes.
+9. **Cook search by name.** Search > Cooks only finds an exact @handle. Needs GET /users?q= (logged).
+10. **Result counts in Search.** "312 Thai recipes" and a live count while narrowing make the filters feel useful (logged).
+11. **Recipe page tools.** A servings scaler (the ingredients are already parsed into quantity and unit), a cook mode that keeps the screen awake and shows one step at a time, and a printable view.
+12. **Discover repeats.** The same recipe can show in Trending, Friends' picks and For you. Skip recipes already shown higher on the page, and skip ones you've already rated.
+13. **Show why a recipe is suggested.** "Because you loved Pad Thai" or "Maya ranked this #2". It builds trust in the algorithm and makes For you feel personal.
+14. **Lists you can share.** Public custom lists have no page for other people yet (GET /users/:handle/lists is logged). "Billy's Date Night" is a natural thing to share.
+15. **Avatars.** Settings takes an avatar URL but nothing shows it. Use photo upload for avatars, and show them on profiles, cards and the feed.
+16. **Rating entry point.** "Rate it" is easy to miss. On Want to cook items and after a recipe has been open for a while, ask "Made this? Rate it" more prominently.
+
+## P3: polish
+
+17. **Tabs accessibility.** Tabs have `role="tab"` but no `aria-controls` or arrow-key movement. A small shared Tabs component would cover Search, Cook and Profile.
+18. **Loading states.** "Loading…" text everywhere. Card-shaped skeletons would feel faster.
+19. **Images.** Use `next/image` or `srcset` for card covers, so phones don't download 1600px photos.
+20. **Footer.** Add About, How ranking works, and Contact links next to Privacy and Terms.
+21. **Training copy.** Tier names are fun. Add a short line on what each rank unlocks, even if it's only a badge for now.
+22. **Report flow.** It sits open-ended on every recipe. Move it into a "…" menu.
+23. **Empty Friends' picks.** Suggest a few cooks to follow (by taste match) instead of only text.
+
+## Data and algorithm notes
+
+- **Placeholders.** Seeded cooks use `@example.test` emails, and seeded imports come from `example.test`. Run `pnpm db:clear-placeholders` once you have enough real recipes. It removes the placeholder cooks and recipes and rescores your real recipes without the placeholder ratings. The app itself never deletes recipes.
+- **Trending** = ratings (1 each) + saves (0.5 each), both halving every 7 days, plus a newness boost of 3 that halves every 3 days. The newest recipes fill the list when it's short.
+- **For you** = taste-match neighbours (more than 50% agreement, top 10), falling back to the best-rated recipes. Next steps: use Want to cook saves and favourite cuisines as signals, add variety across cuisines, and record recipe views as a signal.
+- **Cooked** is one list: rating adds a recipe, withdrawing the rating removes it, and the list API refuses manual changes. Its privacy follows "Who can see what you've cooked" in Settings.

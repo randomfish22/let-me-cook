@@ -69,7 +69,10 @@ export default function Home() {
       <Cards path="/discover/trending" quiet />
       {status === "authenticated" && (
         <>
-          <h2>Friends’ picks</h2>
+          <div className="row">
+            <h2>Friends’ picks</h2>
+            <a href="/feed">What your Go-tos are cooking →</a>
+          </div>
           <Cards
             quiet
             path="/discover/friends"
