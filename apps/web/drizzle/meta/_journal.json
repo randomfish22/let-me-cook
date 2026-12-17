@@ -43,6 +43,13 @@
       "when": 1797480617692,
       "tag": "0005_backfill_cooked",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797480730928,
+      "tag": "0006_sync_cooked_privacy",
+      "breakpoints": true
     }
   ]
 }

@@ -315,7 +315,16 @@ function Lists({
         <>
           <div className="row">
             <h2>{list.name}</h2>
-            <small>{list.privacy}</small>
+            <small>
+              {list.privacy}
+              {list.kind === "cooked" && (
+                <>
+                  {" "}
+                  · also shown on your public profile.{" "}
+                  <a href="/settings">Change</a>
+                </>
+              )}
+            </small>
             {list.kind === "custom" && (
               <button
                 className="quiet"
@@ -391,22 +400,29 @@ function Lists({
                 {!isCooked(r.id) && (
                   <a href={"/recipes/" + r.id + "/rate"}>Cooked it? Rate it</a>
                 )}
-                <button
-                  disabled={t.busy}
-                  onClick={() =>
-                    t.run(async () => {
-                      await api(
-                        "/lists/" + list.id + "/items/" + r.id,
-                        ok,
-                        undefined,
-                        "DELETE",
-                      );
-                      refreshAll();
-                    })
-                  }
-                >
-                  Remove
-                </button>
+                {list.kind === "cooked" && mine.has(r.id) ? (
+                  <small>
+                    Rated recipes stay here. Withdraw the rating on the recipe
+                    page to remove it.
+                  </small>
+                ) : (
+                  <button
+                    disabled={t.busy}
+                    onClick={() =>
+                      t.run(async () => {
+                        await api(
+                          "/lists/" + list.id + "/items/" + r.id,
+                          ok,
+                          undefined,
+                          "DELETE",
+                        );
+                        refreshAll();
+                      })
+                    }
+                  >
+                    Remove
+                  </button>
+                )}
               </Card>
             ))}
           </div>

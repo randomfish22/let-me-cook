@@ -126,6 +126,9 @@ describe("API handlers", () => {
     const items = async (listId: string) => ((await (await l.show(get(`/lists/${listId}`, cook.id), listId)).json()).items as { id: string }[]).map((r) => r.id);
     expect(await items(cooked)).toContain(id);
     expect(await items(want)).not.toContain(id);
+    const { withdrawHandlers } = await import("../src/api/withdraw.js");
+    await withdrawHandlers(ctx).remove(new Request(`http://t/ratings/${id}`, { method: "DELETE", headers: { "x-user": cook.id } }), id);
+    expect(await items(cooked)).not.toContain(id);
   });
 
   it("trending shows a brand-new recipe before anyone rates it", async () => {

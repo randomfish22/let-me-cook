@@ -1,6 +1,7 @@
 import { onRatingWithdrawn, removeRecipe as removeFromList, scoreList, type LedgerDelta, type RankedDimension, type TasteBucket } from "@letmecook/core";
 import { and, eq } from "drizzle-orm";
 import { drizzleRatingRepo, recomputeRecipeScores } from "../db/ratingRepo.js";
+import { unmarkCooked } from "../db/builtInLists.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, handle, json } from "./http.js";
@@ -31,6 +32,7 @@ export const withdrawHandlers = (ctx: ApiContext) => ({
         }
         await tx.delete(t.userCostVotes).where(and(eq(t.userCostVotes.userId, userId), eq(t.userCostVotes.recipeId, recipeId)));
         await tx.delete(t.userRatings).where(eq(t.userRatings.id, rating.id));
+        await unmarkCooked(tx, userId, recipeId);
       });
 
       const deltas: LedgerDelta[] = [];

@@ -49,7 +49,10 @@ export default function Settings() {
         <label>
           <input type="checkbox" name="clearAvatar" /> Remove avatar
         </label>
-        <h3>Default list visibility</h3>
+        <h3>Who can see what you’ve cooked</h3>
+        <p className="hint">
+          Your Cooked list and your ratings on your public profile.
+        </p>
         <Visibility optional />
         <button disabled={t.busy}>Save changes</button>
         {t.notice}

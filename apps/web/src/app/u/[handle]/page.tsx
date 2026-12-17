@@ -72,7 +72,7 @@ export default function Profile() {
               </Load>
             )}
             <Report targetType="user" targetId={u.id} />
-            <h2>Rankings</h2>
+            <h2>Cooked</h2>
             <div className="chips">
               {["taste", "ease"].map((k) => (
                 <button
@@ -80,7 +80,7 @@ export default function Profile() {
                   aria-pressed={dimension === k}
                   onClick={() => tab(k)}
                 >
-                  {k}
+                  {k === "taste" ? "Tastiest" : "Easiest"}
                 </button>
               ))}
               <select
@@ -116,7 +116,7 @@ export default function Profile() {
                     </div>
                   ))
                 ) : (
-                  <p>No visible rankings here.</p>
+                  <p>Nothing cooked yet, or this list is private.</p>
                 )
               }
             </Load>

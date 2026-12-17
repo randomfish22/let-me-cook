@@ -155,6 +155,9 @@ export const socialHandlers = (ctx: ApiContext) => ({
       const me = await requireUser(ctx, req);
       const patch = await body(req, ProfilePatch);
       if (Object.keys(patch).length) await ctx.db.update(t.users).set(patch).where(eq(t.users.id, me));
+      // Your Cooked list and your public ratings are one thing with one privacy setting.
+      if (patch.listPrivacy)
+        await ctx.db.update(t.userLists).set({ privacy: patch.listPrivacy }).where(and(eq(t.userLists.userId, me), eq(t.userLists.kind, "cooked")));
       return json({ ok: true });
     }),
 
