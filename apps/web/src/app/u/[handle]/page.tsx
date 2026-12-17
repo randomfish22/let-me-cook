@@ -31,7 +31,7 @@ export default function Profile() {
             {u.points === 1 ? "point" : "points"}
             <div className="row">
               <a href={"/u/" + u.handle + "/followers"}>
-                {u.followers} {FOLLOW.followers}
+                {u.followers} {FOLLOW.theirFollowers}
               </a>
               <a href={"/u/" + u.handle + "/following"}>
                 {u.following} {FOLLOW.following}

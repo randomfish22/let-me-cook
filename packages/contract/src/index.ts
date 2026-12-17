@@ -172,6 +172,9 @@ export const UserProfile = z.object({
   viewer: z.object({ follows: z.boolean(), tasteMatch: z.number().min(0).max(100).nullable() }).nullable(),
 });
 
+/** GET /me: your own profile plus who can see your lists. */
+export const MeProfile = UserProfile.extend({ listPrivacy: Privacy });
+
 export const ProfilePatch = z.object({
   displayName: z.string().min(1).max(60).optional(),
   bio: z.string().max(300).nullable().optional(),

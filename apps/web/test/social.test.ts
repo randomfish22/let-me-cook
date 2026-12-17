@@ -53,6 +53,15 @@ describe("social", () => {
     expect(p.viewer).toHaveProperty("tasteMatch");
   });
 
+  it("me returns the signed-in profile and requires a session", async () => {
+    const [u] = await db.select().from(t.users).limit(1);
+    const me = await (await socialHandlers(ctx).me(req("/me", u!.id))).json();
+    expect(me.handle).toBe(u!.handle);
+    expect(me.listPrivacy).toBe(u!.listPrivacy);
+    expect(me.viewer).toBeNull();
+    expect((await socialHandlers(ctx).me(req("/me"))).status).toBe(401);
+  });
+
   it("rankings are ordered best-first and filter by cuisine without re-ranking", async () => {
     const [u] = await db.select().from(t.users).limit(1);
     const h = socialHandlers(ctx);

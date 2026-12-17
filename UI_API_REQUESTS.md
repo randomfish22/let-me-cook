@@ -4,7 +4,6 @@ All paths below use `/api/v1`. These are proposals only.
 
 | Method and path | Request | Proposed response | Reason and current UI |
 | --- | --- | --- | --- |
-| GET /me | Session cookie | UserProfile plus listPrivacy | **Highest priority.** The Profile page calls GET /me for your name, handle, Regulars and Go-tos counts, your own ratings (via /users/:handle/rankings) and the follow lists. Without it, Profile shows lists, cooked recipes and progress, but no personal scores or people. Also prefills settings. |
 | GET /users/:handle/lists and GET /users/:handle/lists/:id | Optional cursor | Page(ListSummary) and Page(RecipeSummary) with viewer visibility enforced | Show other cooks’ visible lists. Only owner lists are supported today. |
 | PATCH /me/rankings | { dimension, recipeId, beforeRecipeId: string or null } | Page(RankedEntry) | Allow drag reordering with server scores. The recipe page offers Re-rank. |
 | GET /recipes/options | None | { cuisines: [{name, slug}], mealTypes: string[] } | Replace the short seeded filter choices and include newly published cuisines. |

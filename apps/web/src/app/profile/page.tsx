@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import {
   ListSummary,
+  MeProfile,
   Page,
   Progress,
   RankedEntry,
@@ -57,9 +58,7 @@ export default function Profile() {
     history.replaceState(null, "", "/profile?tab=" + t);
   }
 
-  // GET /me is requested in UI_API_REQUESTS.md. Until it exists, the
-  // sections that need your handle say so and the rest still work.
-  const me = useData("/me", UserProfile);
+  const me = useData("/me", MeProfile);
   const handle = me.data?.handle ?? null;
   const base = handle ? "/users/" + encodeURIComponent(handle) : null;
   const taste = useData(
@@ -131,7 +130,7 @@ function Identity({
   me,
   loading,
 }: {
-  me: z.infer<typeof UserProfile> | null | undefined;
+  me: z.infer<typeof MeProfile> | null | undefined;
   loading: boolean;
 }) {
   const progress = useData("/me/progress", Progress).data;
@@ -237,7 +236,7 @@ function CookedHistory({
         </select>
       </div>
       {!knowsRatings && (
-        <p className="hint">Your own scores will appear here soon.</p>
+        <p className="hint">Couldn’t load your own scores right now.</p>
       )}
       {items.loading && <p role="status">Loading…</p>}
       {items.data && !rows.length && (
@@ -488,7 +487,7 @@ function People({ handle }: { handle: string | null }) {
   if (!handle)
     return (
       <p className="hint">
-        Your {FOLLOW.following} and {FOLLOW.followers} will show here soon.{" "}
+        Couldn’t load your {FOLLOW.following} and {FOLLOW.followers} right now.{" "}
         <a href="/feed">See what your {FOLLOW.following} are cooking</a>
       </p>
     );

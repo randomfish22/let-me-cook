@@ -56,6 +56,16 @@ export const socialHandlers = (ctx: ApiContext) => ({
       });
     }),
 
+  /** The signed-in user's own profile, plus their list privacy setting. */
+  me: (req: Request) =>
+    handle(async () => {
+      const id = await requireUser(ctx, req);
+      const [u] = await ctx.db.select({ handle: t.users.handle, listPrivacy: t.users.listPrivacy }).from(t.users).where(eq(t.users.id, id));
+      if (!u) throw new HttpError(404, "not_found", "User not found");
+      const profile = await (await socialHandlers(ctx).profile(req, u.handle)).json();
+      return json({ ...profile, listPrivacy: u.listPrivacy });
+    }),
+
   rankings: (req: Request, handleName: string) =>
     handle(async () => {
       const u = await userByHandle(ctx, handleName);

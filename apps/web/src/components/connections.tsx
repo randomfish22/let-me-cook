@@ -16,7 +16,7 @@ export function Connections({ kind }: { kind: "followers" | "following" }) {
   return (
     <main className="editor">
       <a href={"/u/" + handle}>@{handle}</a>
-      <h1>{FOLLOW[kind]}</h1>
+      <h1>{kind === "followers" ? FOLLOW.theirFollowers : FOLLOW.following}</h1>
       <Load
         path={"/users/" + encodeURIComponent(handle) + "/" + kind}
         schema={users}

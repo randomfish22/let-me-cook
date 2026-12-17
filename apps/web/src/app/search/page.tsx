@@ -382,7 +382,7 @@ function CookSearch() {
           {state.user.bio && <p>{state.user.bio}</p>}
           <small>
             {state.user.tier.name} · {state.user.followers}{" "}
-            {FOLLOW.followers}
+            {FOLLOW.theirFollowers}
           </small>
         </article>
       )}
