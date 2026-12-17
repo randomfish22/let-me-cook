@@ -34,6 +34,16 @@ export function query<S extends ZodTypeAny>(req: Request, schema: S): z.infer<S>
  * Wrap a handler so every failure becomes the contract's error shape. Unexpected errors are sent
  * to the error reporter; the response carries a request id the person can quote to support.
  */
+/** Postgres "undefined column" or "undefined table": the migrations haven't been applied. */
+function isOutdatedDb(e: unknown): boolean {
+  for (let x: unknown = e, i = 0; x && i < 4; i++) {
+    const code = (x as { code?: unknown }).code;
+    if (code === "42703" || code === "42P01") return true;
+    x = (x as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export function handle(fn: () => Promise<Response>): Promise<Response> {
   const requestId = newRequestId();
   const started = Date.now();
@@ -50,7 +60,10 @@ export function handle(fn: () => Promise<Response>): Promise<Response> {
       else if (e instanceof NotFoundError) res = errorResponse(404, "not_found", e.message);
       else if (e instanceof rating.RatingError) res = errorResponse(409, "rating_conflict", e.message);
       else if (e instanceof ZodError) res = errorResponse(400, "invalid_request", e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
-      else {
+      else if (isOutdatedDb(e)) {
+        await reportError(e, { requestId });
+        res = errorResponse(503, "db_outdated", "The database needs an update. Run pnpm db:migrate, then reload.");
+      } else {
         await reportError(e, { requestId });
         res = errorResponse(500, "internal", `Something went wrong. Reference: ${requestId}`);
       }

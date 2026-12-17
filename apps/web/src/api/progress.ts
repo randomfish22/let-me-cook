@@ -1,4 +1,4 @@
-import { DEFAULT_TIERS, tierProgress } from "@letmecook/core";
+import { DEFAULT_POINTS_CONFIG as P, DEFAULT_TIERS, tierProgress } from "@letmecook/core";
 import { desc, eq, sql } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
@@ -25,6 +25,14 @@ export const progressHandlers = (ctx: ApiContext) => ({
         nextTier: p.nextTier ? { name: p.nextTier.name, pointsNeeded: p.pointsToNext } : null,
         fraction: p.fraction,
         recent: recent.map((r) => ({ ...r, at: r.at.toISOString() })),
+        ladder: DEFAULT_TIERS.map((x) => ({ id: x.id, name: x.name, minPoints: x.minPoints })),
+        earn: [
+          { label: "Rate a recipe you cooked", points: P.completeRating, note: `up to ${P.dailyCaps.completeRating} a day` },
+          { label: "Publish a recipe you wrote", points: P.publishOriginal, note: `up to ${P.dailyCaps.publishOriginal} a day` },
+          { label: "Someone loves your recipe", points: P.authorRating.loved, note: null },
+          { label: "Someone rates your recipe fine", points: P.authorRating.fine, note: null },
+          { label: "A new Regular follows you", points: P.newFollower, note: null },
+        ],
       });
     }),
 });

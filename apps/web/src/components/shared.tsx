@@ -5,6 +5,7 @@ import { useSession, SessionProvider, signOut } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { z } from "zod";
 import { Combo } from "./combo";
+import { WantButton } from "./wantToCook";
 import { FOLLOW } from "../lib/labels";
 import {
   DIETARY_LABELS,
@@ -202,9 +203,12 @@ export function Scores({ r }: { r: RecipeSummary }) {
 export function Card({
   r,
   children,
+  want = true,
 }: {
   r: RecipeSummary;
   children?: ReactNode;
+  /** Show the one-tap Want to cook button (signed in only). */
+  want?: boolean;
 }) {
   return (
     <article>
@@ -228,6 +232,7 @@ export function Card({
       </h3>
       <Attribution r={r} />
       <Scores r={r} />
+      {want && <WantButton recipeId={r.id} />}
       {children}
     </article>
   );
@@ -236,21 +241,26 @@ export function Cards({
   path,
   empty = "No recipes yet.",
   infinite = false,
+  quiet = false,
 }: {
   path: string;
   empty?: string;
   infinite?: boolean;
+  /** Show a soft note instead of an error banner when loading fails. */
+  quiet?: boolean;
 }) {
-  return <Results key={path} {...{ path, empty, infinite }} />;
+  return <Results key={path} {...{ path, empty, infinite, quiet }} />;
 }
 function Results({
   path,
   empty,
   infinite,
+  quiet,
 }: {
   path: string;
   empty: string;
   infinite: boolean;
+  quiet: boolean;
 }) {
   const [rows, set] = useState<RecipeSummary[]>([]),
     [cursor, next] = useState<string | null>("");
@@ -299,7 +309,18 @@ function Results({
           <Card key={r.id} r={r} />
         ))}
       </div>
-      {t.notice}
+      {quiet && t.error ? (
+        <p className="hint">
+          {rows.length
+            ? "Couldn’t load more right now."
+            : "Couldn’t load these right now."}{" "}
+          {t.error instanceof Failure && t.error.code === "db_outdated"
+            ? t.error.message
+            : null}
+        </p>
+      ) : (
+        t.notice
+      )}
       {!infinite && !expanded && rows.length > 6 && (
         <button onClick={() => expand(true)}>
           Show all {rows.length} recipes

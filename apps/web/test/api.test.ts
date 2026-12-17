@@ -126,6 +126,10 @@ describe("API handlers", () => {
     const items = async (listId: string) => ((await (await l.show(get(`/lists/${listId}`, cook.id), listId)).json()).items as { id: string }[]).map((r) => r.id);
     expect(await items(cooked)).toContain(id);
     expect(await items(want)).not.toContain(id);
+    expect(lists[0]!.kind).toBe("want_to_cook");
+    // Rating is the only way onto or off Cooked.
+    expect((await l.addItem(post(`/lists/${cooked}/items`, cook.id, { recipeId: id }), cooked)).status).toBe(400);
+    expect((await l.removeItem(new Request("http://t", { method: "DELETE", headers: { "x-user": cook.id } }), cooked, id)).status).toBe(400);
     const { withdrawHandlers } = await import("../src/api/withdraw.js");
     await withdrawHandlers(ctx).remove(new Request(`http://t/ratings/${id}`, { method: "DELETE", headers: { "x-user": cook.id } }), id);
     expect(await items(cooked)).not.toContain(id);

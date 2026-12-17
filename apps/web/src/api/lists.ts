@@ -23,7 +23,8 @@ export const listHandlers = (ctx: ApiContext) => ({
         .select({ id: t.userLists.id, name: t.userLists.name, kind: t.userLists.kind, privacy: t.userLists.privacy, count: sql<number>`(select count(*)::int from ${t.listItems} where ${t.listItems.listId} = ${t.userLists.id})` })
         .from(t.userLists)
         .where(eq(t.userLists.userId, userId))
-        .orderBy(t.userLists.createdAt);
+        // Want to cook always comes first, then Cooked, then your own lists oldest first.
+        .orderBy(sql`case ${t.userLists.kind} when 'want_to_cook' then 0 when 'cooked' then 1 else 2 end`, t.userLists.createdAt);
       return json({ items: rows, nextCursor: null });
     }),
 
@@ -46,7 +47,8 @@ export const listHandlers = (ctx: ApiContext) => ({
   addItem: (req: Request, listId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
-      await ownList(ctx, userId, listId);
+      const list = await ownList(ctx, userId, listId);
+      if (list.kind === "cooked") throw new HttpError(400, "cooked_by_rating", "Rate a recipe to mark it cooked");
       const { recipeId } = await body(req, ItemBody);
       const [r] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.id, recipeId));
       if (!r) throw new HttpError(404, "not_found", "Recipe not found");
@@ -57,7 +59,8 @@ export const listHandlers = (ctx: ApiContext) => ({
   removeItem: (req: Request, listId: string, recipeId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
-      await ownList(ctx, userId, listId);
+      const list = await ownList(ctx, userId, listId);
+      if (list.kind === "cooked") throw new HttpError(400, "cooked_by_rating", "Withdraw your rating to take a recipe off Cooked");
       await ctx.db.delete(t.listItems).where(and(eq(t.listItems.listId, listId), eq(t.listItems.recipeId, recipeId)));
       return json({ ok: true });
     }),

@@ -14,12 +14,13 @@ import { Card, Load, Visibility, useTask } from "../../components/shared";
 import { api, ok } from "../../lib/api";
 import { Combo } from "../../components/combo";
 import { FOLLOW } from "../../lib/labels";
+import { refreshWantToCook } from "../../components/wantToCook";
+import { NewList } from "../../components/newList";
 
 const tabs = {
   cooked: "Cooked",
   lists: "Lists",
-  progress: "Progress",
-  people: FOLLOW.following,
+  training: "Training",
 } as const;
 type Tab = keyof typeof tabs;
 type Mine = { taste?: Ranked; ease?: Ranked };
@@ -52,7 +53,8 @@ export default function Profile() {
   const [tab, setTab] = useState<Tab>("cooked");
   useEffect(() => {
     const t = new URLSearchParams(location.search).get("tab");
-    if (t && t in tabs) setTab(t as Tab);
+    if (t === "progress") setTab("training");
+    else if (t && t in tabs) setTab(t as Tab);
   }, []);
   function pick(t: Tab) {
     setTab(t);
@@ -115,14 +117,9 @@ export default function Profile() {
         />
       )}
       {lists.data && tab === "lists" && (
-        <Lists
-          lists={lists.data.items}
-          mine={mine}
-          refreshLists={lists.refresh}
-        />
+        <Lists lists={lists.data.items} refreshLists={lists.refresh} />
       )}
-      {tab === "progress" && <ProgressView />}
-      {tab === "people" && <People handle={handle} />}
+      {tab === "training" && <Training />}
     </main>
   );
 }
@@ -248,7 +245,7 @@ function CookedHistory({
       )}
       <div className="grid">
         {rows.map((r) => (
-          <Card key={r.id} r={r}>
+          <Card key={r.id} r={r} want={false}>
             <MyRating m={mine.get(r.id)} />
           </Card>
         ))}
@@ -257,57 +254,47 @@ function CookedHistory({
   );
 }
 
+/**
+ * Your lists: Want to cook first, then the lists you made. Cooked lives in
+ * its own tab, because rating is the only way to mark something cooked.
+ */
 function Lists({
   lists,
-  mine,
   refreshLists,
 }: {
   lists: z.infer<typeof ListSummary>[];
-  mine: Map<string, Mine>;
   refreshLists: () => void;
 }) {
-  const cookedList = lists.find((l) => l.kind === "cooked");
-  const wantList = lists.find((l) => l.kind === "want_to_cook");
+  const shown = lists.filter((l) => l.kind !== "cooked");
+  const wantList = shown.find((l) => l.kind === "want_to_cook");
   const [selected, select] = useState<string | undefined>();
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("list");
     select(
-      lists.some((l) => l.id === id) ? id! : (wantList?.id ?? lists[0]?.id),
+      shown.some((l) => l.id === id) ? id! : (wantList?.id ?? shown[0]?.id),
     );
   }, []);
-  const [show, setShow] = useState<"all" | "cooked" | "not">("all");
-  const list = lists.find((l) => l.id === selected);
-  const items = useItems(selected);
-  const cooked = useItems(cookedList?.id);
-  const want = useItems(wantList?.id);
-  const cookedIds = new Set(cooked.data?.items.map((r) => r.id));
-  const wantIds = new Set(want.data?.items.map((r) => r.id));
-  const isCooked = (id: string) => cookedIds.has(id) || mine.has(id);
-  const t = useTask();
-  const rows = (items.data?.items ?? []).filter((r) =>
-    show === "all"
-      ? true
-      : show === "cooked"
-        ? isCooked(r.id)
-        : !isCooked(r.id),
-  );
-  function refreshAll() {
-    items.refresh();
-    want.refresh();
-    refreshLists();
+  function pick(id: string | undefined) {
+    select(id);
+    history.replaceState(
+      null,
+      "",
+      "/profile?tab=lists" + (id ? "&list=" + id : ""),
+    );
   }
+  const list = shown.find((l) => l.id === selected);
+  const items = useItems(selected);
+  const t = useTask();
   return (
     <>
       <div className="chips" aria-label="Your lists">
-        {lists.map((l) => (
+        {shown.map((l) => (
           <button
             key={l.id}
             aria-pressed={l.id === selected}
-            onClick={() => {
-              select(l.id);
-              history.replaceState(null, "", "/profile?tab=lists&list=" + l.id);
-            }}
+            onClick={() => pick(l.id)}
           >
+            {l.kind === "want_to_cook" ? "★ " : ""}
             {l.name} · {l.count}
           </button>
         ))}
@@ -316,25 +303,15 @@ function Lists({
         <>
           <div className="row">
             <h2>{list.name}</h2>
-            <small>
-              {list.privacy}
-              {list.kind === "cooked" && (
-                <>
-                  {" "}
-                  · also shown on your public profile.{" "}
-                  <a href="/settings">Change</a>
-                </>
-              )}
-            </small>
             {list.kind === "custom" && (
               <button
                 className="quiet"
                 disabled={t.busy}
                 onClick={() =>
-                  confirm("Delete " + list.name + "?") &&
+                  confirm("Delete the list " + list.name + "?") &&
                   t.run(async () => {
                     await api("/lists/" + list.id, ok, undefined, "DELETE");
-                    select(wantList?.id);
+                    pick(wantList?.id);
                     refreshLists();
                   })
                 }
@@ -343,70 +320,28 @@ function Lists({
               </button>
             )}
           </div>
-          {list.kind !== "cooked" && (
-            <div className="chips" aria-label="Show">
-              {(
-                [
-                  ["all", "Everything"],
-                  ["cooked", "Cooked before"],
-                  ["not", "Not cooked yet"],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  aria-pressed={show === k}
-                  onClick={() => setShow(k)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          {list.kind === "want_to_cook" && (
+            <p className="hint">
+              Tap ☆ Want to cook on any recipe to save it here. Rate it once
+              you’ve made it and it moves to Cooked.
+            </p>
           )}
           {t.notice}
           {items.loading && <p role="status">Loading…</p>}
-          {items.data && !rows.length && (
+          {items.data && !items.data.items.length && (
             <p>
-              {items.data.items.length
-                ? "Nothing here matches that filter."
-                : "Nothing saved yet."}{" "}
+              Nothing here yet.{" "}
+              {list.kind === "want_to_cook"
+                ? "Find something you’d like to make. "
+                : "Open a recipe and choose Add to list. "}
               <a href="/search">Search recipes</a>
             </p>
           )}
           <div className="grid">
-            {rows.map((r) => (
-              <Card key={r.id} r={r}>
-                {isCooked(r.id) ? (
-                  <MyRating m={mine.get(r.id)} />
-                ) : (
-                  wantList &&
-                  list.kind !== "want_to_cook" &&
-                  (wantIds.has(r.id) ? (
-                    <small>On your Want to cook list</small>
-                  ) : (
-                    <button
-                      disabled={t.busy}
-                      onClick={() =>
-                        t.run(async () => {
-                          await api("/lists/" + wantList.id + "/items", ok, {
-                            recipeId: r.id,
-                          });
-                          refreshAll();
-                        })
-                      }
-                    >
-                      Want to cook
-                    </button>
-                  ))
-                )}
-                {!isCooked(r.id) && (
+            {items.data?.items.map((r) => (
+              <Card key={r.id} r={r} want={false}>
+                <div className="row">
                   <a href={"/recipes/" + r.id + "/rate"}>Cooked it? Rate it</a>
-                )}
-                {list.kind === "cooked" && mine.has(r.id) ? (
-                  <small>
-                    Rated recipes stay here. Withdraw the rating on the recipe
-                    page to remove it.
-                  </small>
-                ) : (
                   <button
                     disabled={t.busy}
                     onClick={() =>
@@ -417,69 +352,108 @@ function Lists({
                           undefined,
                           "DELETE",
                         );
-                        refreshAll();
+                        items.refresh();
+                        refreshLists();
+                        if (list.kind === "want_to_cook") refreshWantToCook();
                       })
                     }
                   >
                     Remove
                   </button>
-                )}
+                </div>
               </Card>
             ))}
           </div>
         </>
       )}
-      <h2>Make a new list</h2>
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const form = e.currentTarget,
-            f = new FormData(form);
-          t.run(async () => {
-            const made = await api("/lists", ListSummary, {
-              name: f.get("name"),
-              privacy: f.get("privacy"),
-            });
-            form.reset();
-            select(made.id);
-            refreshLists();
-          });
+      <NewList
+        onMade={(id) => {
+          pick(id);
+          refreshLists();
         }}
-      >
-        <label>
-          List name
-          <input
-            name="name"
-            required
-            maxLength={60}
-            placeholder="Date night, Meal prep…"
-          />
-        </label>
-        <Visibility />
-        <button disabled={t.busy}>Create list</button>
-      </form>
+      />
     </>
   );
 }
 
-function ProgressView() {
+/** Points, your rank, the ranks ahead, and how to earn more. */
+function Training() {
   return (
     <Load path="/me/progress" schema={Progress}>
       {(p) => (
         <>
-          <article>
-            <strong>{p.tier.name}</strong>
-            <h2>
+          <article className="training-now">
+            <div className="meta">Your rank</div>
+            <h2>{p.tier.name}</h2>
+            <progress
+              aria-label="Progress to next rank"
+              value={p.fraction}
+              max="1"
+            />
+            <p>
               {p.points} {p.points === 1 ? "point" : "points"}
-            </h2>
-            <progress aria-label="Tier progress" value={p.fraction} max="1" />
-            {p.nextTier
-              ? p.nextTier.pointsNeeded + " points to " + p.nextTier.name
-              : "Top tier reached"}
+              {p.nextTier
+                ? " · " +
+                  p.nextTier.pointsNeeded +
+                  " more to reach " +
+                  p.nextTier.name
+                : " · Top rank reached"}
+            </p>
           </article>
+          {p.ladder.length > 0 && (
+            <>
+              <h2>Ranks to work toward</h2>
+              <ol className="ladder">
+                {p.ladder.map((tier) => {
+                  const state =
+                    tier.id === p.tier.id
+                      ? "current"
+                      : p.points >= tier.minPoints
+                        ? "done"
+                        : "ahead";
+                  return (
+                    <li key={tier.id} className={state}>
+                      <span className="ladder-mark" aria-hidden="true">
+                        {state === "done"
+                          ? "✓"
+                          : state === "current"
+                            ? "●"
+                            : tier.id}
+                      </span>
+                      <b>{tier.name}</b>
+                      <small>
+                        {state === "current"
+                          ? "You are here"
+                          : state === "done"
+                            ? "Reached"
+                            : tier.minPoints +
+                              " points · " +
+                              (tier.minPoints - p.points) +
+                              " to go"}
+                      </small>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          )}
+          {p.earn.length > 0 && (
+            <>
+              <h2>How to earn points</h2>
+              <ul className="earn">
+                {p.earn.map((e) => (
+                  <li key={e.label}>
+                    <b>+{e.points}</b> {e.label}
+                    {e.note && <small> · {e.note}</small>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <h2>Recent points</h2>
-          {!p.recent.length && <p>No points yet. Rate a recipe to start.</p>}
+          {!p.recent.length && (
+            <p>No points yet. Rate a recipe you’ve cooked to start.</p>
+          )}
           {p.recent.map((r, i) => (
             <div className="row" key={i}>
               <b>
@@ -493,55 +467,5 @@ function ProgressView() {
         </>
       )}
     </Load>
-  );
-}
-
-const people = Page(
-  UserProfile.pick({ id: true, handle: true, displayName: true }),
-);
-
-function People({ handle }: { handle: string | null }) {
-  if (!handle)
-    return (
-      <p className="hint">
-        Couldn’t load your {FOLLOW.following} and {FOLLOW.followers} right now.{" "}
-        <a href="/feed">See what your {FOLLOW.following} are cooking</a>
-      </p>
-    );
-  const base = "/users/" + encodeURIComponent(handle);
-  return (
-    <>
-      <div className="row">
-        <a href="/feed">What your {FOLLOW.following} are cooking →</a>
-        <a href="/search?type=cooks">Find cooks</a>
-      </div>
-      <div className="split">
-        {(
-          [
-            ["following", FOLLOW.following],
-            ["followers", FOLLOW.followers],
-          ] as const
-        ).map(([kind, label]) => (
-          <section key={kind}>
-            <h2>{label}</h2>
-            <Load path={base + "/" + kind} schema={people}>
-              {(p) =>
-                p.items.length ? (
-                  p.items.map((u) => (
-                    <article key={u.id}>
-                      <a href={"/u/" + u.handle}>
-                        {u.displayName} · @{u.handle}
-                      </a>
-                    </article>
-                  ))
-                ) : (
-                  <p>Nobody yet.</p>
-                )
-              }
-            </Load>
-          </section>
-        ))}
-      </div>
-    </>
   );
 }

@@ -227,6 +227,10 @@ export const Progress = z.object({
   nextTier: z.object({ name: z.string(), pointsNeeded: z.number().int() }).nullable(),
   fraction: z.number().min(0).max(1),
   recent: z.array(z.object({ delta: z.number().int(), reason: z.string(), at: z.string() })),
+  /** Every tier, lowest first, for the Training ladder. */
+  ladder: z.array(z.object({ id: z.number().int(), name: z.string(), minPoints: z.number().int() })).default([]),
+  /** Ways to earn points. */
+  earn: z.array(z.object({ label: z.string(), points: z.number().int(), note: z.string().nullable() })).default([]),
 });
 
 export const FeedItem = z.object({

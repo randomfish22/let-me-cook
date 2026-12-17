@@ -66,16 +66,17 @@ export default function Home() {
         <h2>Trending now</h2>
         <a href="/search">Search all →</a>
       </div>
-      <Cards path="/discover/trending" />
+      <Cards path="/discover/trending" quiet />
       {status === "authenticated" && (
         <>
           <h2>Friends’ picks</h2>
           <Cards
+            quiet
             path="/discover/friends"
             empty="Follow cooks from their recipe pages to see their picks here."
           />
           <h2>For you</h2>
-          <Cards path="/discover/for-you" />
+          <Cards path="/discover/for-you" quiet />
         </>
       )}
     </main>

@@ -18,6 +18,8 @@ import {
   useTask,
 } from "../../../components/shared";
 import { api, ok } from "../../../lib/api";
+import { WantButton } from "../../../components/wantToCook";
+import { NewList } from "../../../components/newList";
 export default function Recipe() {
   const { id } = useParams<{ id: string }>(),
     path = "/recipes/" + id,
@@ -99,32 +101,63 @@ export default function Recipe() {
                   Rate it
                 </a>
               )}
-              <button onClick={() => toggle(!open)}>Add to list</button>
+              <WantButton recipeId={id} big />
+              {data && (
+                <button
+                  className="quiet"
+                  aria-expanded={open}
+                  onClick={() => toggle(!open)}
+                >
+                  + Add to list
+                </button>
+              )}
               {data && <a href={path + "/edit"}>Edit recipe</a>}
             </div>
             {open && (
               <Load path="/lists" schema={Page(ListSummary)}>
-                {(page) => (
-                  <div className="chips">
-                    {page.items.map((l) => (
-                      <button
-                        key={l.id}
-                        onClick={() =>
-                          t.run(async () => {
-                            await api("/lists/" + l.id + "/items", ok, {
-                              recipeId: id,
-                            });
-                            set(l.name);
-                            toggle(false);
-                          })
-                        }
-                      >
-                        {l.name}
-                      </button>
-                    ))}
-                    <a href="/profile?tab=lists">Manage lists</a>
-                  </div>
-                )}
+                {(page, refreshLists) => {
+                  const mine = page.items.filter((l) => l.kind === "custom");
+                  const addTo = (listId: string, name: string) =>
+                    t.run(async () => {
+                      await api("/lists/" + listId + "/items", ok, {
+                        recipeId: id,
+                      });
+                      set(name);
+                      toggle(false);
+                    });
+                  return (
+                    <div className="add-to-list">
+                      {mine.length ? (
+                        <>
+                          <p className="hint">Choose one of your lists</p>
+                          <div className="chips">
+                            {mine.map((l) => (
+                              <button
+                                key={l.id}
+                                disabled={t.busy}
+                                onClick={() => addTo(l.id, l.name)}
+                              >
+                                {l.name}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <p className="hint">
+                          You don’t have any lists yet. Make one, like Italian
+                          or Breakfast, and this recipe goes straight in.
+                        </p>
+                      )}
+                      <NewList
+                        title="New list"
+                        onMade={(listId) => {
+                          refreshLists();
+                          addTo(listId, "your new list");
+                        }}
+                      />
+                    </div>
+                  );
+                }}
               </Load>
             )}
             {saved && <p role="status">Saved to {saved}</p>}
