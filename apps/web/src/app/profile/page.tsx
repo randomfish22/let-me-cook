@@ -241,8 +241,8 @@ function CookedHistory({
       {items.loading && <p role="status">Loading…</p>}
       {items.data && !rows.length && (
         <p>
-          Nothing cooked yet. Rate a recipe after you make it and it lands
-          here. <a href="/search">Find something to cook</a>
+          Nothing cooked yet. Rate a recipe after you make it and it lands here.{" "}
+          <a href="/search">Find something to cook</a>
         </p>
       )}
       <div className="grid">
@@ -284,7 +284,11 @@ function Lists({
   const isCooked = (id: string) => cookedIds.has(id) || mine.has(id);
   const t = useTask();
   const rows = (items.data?.items ?? []).filter((r) =>
-    show === "all" ? true : show === "cooked" ? isCooked(r.id) : !isCooked(r.id),
+    show === "all"
+      ? true
+      : show === "cooked"
+        ? isCooked(r.id)
+        : !isCooked(r.id),
   );
   function refreshAll() {
     items.refresh();
@@ -300,11 +304,7 @@ function Lists({
             aria-pressed={l.id === selected}
             onClick={() => {
               select(l.id);
-              history.replaceState(
-                null,
-                "",
-                "/profile?tab=lists&list=" + l.id,
-              );
+              history.replaceState(null, "", "/profile?tab=lists&list=" + l.id);
             }}
           >
             {l.name} · {l.count}

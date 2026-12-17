@@ -6,24 +6,41 @@ import { Cards, cuisines, meals } from "../../components/shared";
 import { api, Failure } from "../../lib/api";
 import { FOLLOW } from "../../lib/labels";
 
-/** Goals combine: pick any of them and results blend them equally. */
+/**
+ * The only ways to rank: pick any of these, each sorted most-first or
+ * least-first, and results blend them equally.
+ */
 const goals = [
-  { key: "wTaste", label: "Tasty" },
-  { key: "wEase", label: "Easy" },
-  { key: "wCost", label: "Cheap" },
+  {
+    key: "wTaste",
+    dim: "taste",
+    label: "Tasty",
+    high: "tastiest",
+    low: "least tasty",
+  },
+  { key: "wEase", dim: "ease", label: "Easy", high: "easiest", low: "hardest" },
+  {
+    key: "wCost",
+    dim: "cost",
+    label: "Cheap",
+    high: "cheapest",
+    low: "priciest",
+  },
 ] as const;
-const extras = [
-  { preset: "weeknight_hero", label: "Weeknight Hero" },
-  { preset: "dealers_choice", label: "Dealer’s choice" },
-] as const;
+type Dir = "high" | "low";
+/** Cuisines the search box suggests, one every four seconds. */
+const examples = [
+  "Thai",
+  "Italian",
+  "Mexican",
+  "Indian",
+  "Japanese",
+  "Mediterranean",
+  "French",
+  "Chinese",
+  "American",
+];
 const prices = ["$", "$$", "$$$", "$$$$", "$$$$$"];
-const sorts = {
-  taste: "Tastiest",
-  ease: "Easiest",
-  cost: "Cheapest",
-  newest: "Newest",
-  trending: "Trending",
-};
 const filterNames: Record<string, string> = {
   cuisine: "Cuisine",
   mealType: "Meal",
@@ -66,8 +83,19 @@ function RecipeSearch() {
   useEffect(() => {
     const p = new URLSearchParams(location.search);
     const init: Filters = {};
-    for (const k of ["q", "cuisine", "mealType", "maxPrice", "maxTotalMin"])
+    for (const k of [
+      "q",
+      "cuisine",
+      "mealType",
+      "maxPrice",
+      "maxTotalMin",
+      "minTaste",
+      "minEase",
+    ])
       if (p.get(k)) init[k] = p.get(k)!;
+    for (const g of goals)
+      if (p.get(g.key) === "high" || p.get(g.key) === "low")
+        init[g.key] = p.get(g.key)!;
     set(init);
     setText(init.q ?? "");
   }, []);
@@ -78,6 +106,7 @@ function RecipeSearch() {
     history.replaceState(null, "", "/search" + (keep.size ? "?" + keep : ""));
   }, [filters]);
 
+  const example = useRotating(examples, 4000);
   const change = (key: string, value: string) =>
     set((old) => ({ ...old, [key]: value }));
   const remove = (...keys: string[]) =>
@@ -99,45 +128,23 @@ function RecipeSearch() {
     } else change("q", term);
   }
 
-  const activeGoals = goals.filter((g) => filters[g.key]);
-  function toggleGoal(key: string) {
-    const on = new Set(activeGoals.map((g) => g.key as string));
-    on.has(key) ? on.delete(key) : on.add(key);
-    set((old) => {
-      const next: Filters = { ...old, preset: "" };
-      for (const g of goals)
-        next[g.key] = on.has(g.key) ? (1 / on.size).toFixed(3) : "";
-      return next;
-    });
+  // Each goal is "", "high" or "low"; a tap cycles off → high → low → off.
+  const dirOf = (key: string) => (filters[key] || "") as Dir | "";
+  const activeGoals = goals.filter((g) => dirOf(g.key));
+  function cycle(key: string) {
+    const next = { "": "high", high: "low", low: "" }[dirOf(key)];
+    change(key, next);
   }
-  function allGoals() {
-    set((old) => ({
-      ...old,
-      preset: "",
-      wTaste: "0.333",
-      wEase: "0.333",
-      wCost: "0.333",
-    }));
-  }
-  function pickExtra(preset: string) {
-    set((old) => ({
-      ...old,
-      preset: old.preset === preset ? "" : preset,
-      wTaste: "",
-      wEase: "",
-      wCost: "",
-    }));
-  }
-
-  const blended = activeGoals.length > 0 || !!filters.preset;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters))
-    if (value && key !== "sort") params.set(key, value);
-  params.set("sort", blended ? "blend" : filters.sort || "taste");
-  const onlyTrending =
-    !blended &&
-    filters.sort === "trending" &&
-    [...params.keys()].every((k) => k === "sort");
+    if (value && !goals.some((g) => g.key === key)) params.set(key, value);
+  if (activeGoals.length) {
+    params.set("sort", "blend");
+    for (const g of activeGoals)
+      params.set(g.key, (1 / activeGoals.length).toFixed(3));
+    const low = activeGoals.filter((g) => dirOf(g.key) === "low");
+    if (low.length) params.set("low", low.map((g) => g.dim).join(","));
+  }
 
   const narrowing = Object.entries(filters).filter(
     ([k, v]) => v && k in filterNames,
@@ -150,7 +157,7 @@ function RecipeSearch() {
         : k === "cuisine"
           ? (cuisines.find((c) => c.toLowerCase() === v) ?? v)
           : v;
-  const hasSearch = !!filters.q || narrowing.length > 0 || blended;
+  const hasSearch = !!filters.q || narrowing.length > 0;
 
   return (
     <>
@@ -163,7 +170,9 @@ function RecipeSearch() {
       >
         <input
           type="search"
-          placeholder="A dish, an ingredient, or a cuisine like Thai…"
+          placeholder={
+            "A dish, an ingredient, or a cuisine like " + example + "…"
+          }
           aria-label="Search recipes"
           value={text}
           onChange={(e) => {
@@ -174,43 +183,30 @@ function RecipeSearch() {
         <button>Search</button>
       </form>
 
-      <h2 className="label">I want it…</h2>
+      <h2 className="label">Rank by</h2>
       <div className="chips">
-        {goals.map((g) => (
-          <button
-            key={g.key}
-            aria-pressed={!!filters[g.key]}
-            onClick={() => toggleGoal(g.key)}
-          >
-            {g.label}
-          </button>
-        ))}
-        <button
-          aria-pressed={activeGoals.length === goals.length}
-          onClick={() =>
-            activeGoals.length === goals.length
-              ? remove("wTaste", "wEase", "wCost")
-              : allGoals()
-          }
-        >
-          All of the above
-        </button>
-        {extras.map((x) => (
-          <button
-            key={x.preset}
-            aria-pressed={filters.preset === x.preset}
-            onClick={() => pickExtra(x.preset)}
-          >
-            {x.label}
-          </button>
-        ))}
+        {goals.map((g) => {
+          const dir = dirOf(g.key);
+          return (
+            <button
+              key={g.key}
+              aria-pressed={!!dir}
+              title="Tap to cycle: most, least, off"
+              onClick={() => cycle(g.key)}
+            >
+              {g.label}
+              {dir === "high" ? " ▲" : dir === "low" ? " ▼" : ""}
+            </button>
+          );
+        })}
       </div>
-      {activeGoals.length > 1 && (
-        <p className="hint">
-          Ranking by {activeGoals.map((g) => g.label.toLowerCase()).join(" + ")}
-          , weighted equally.
-        </p>
-      )}
+      <p className="hint">
+        {activeGoals.length
+          ? "Showing " +
+            activeGoals.map((g) => g[dirOf(g.key) as Dir]).join(" + ") +
+            " first. Tap again to flip, a third time to turn off."
+          : "Tap Tasty, Easy or Cheap to rank by it. Tap again to flip it."}
+      </p>
 
       {(filters.q || narrowing.length > 0) && (
         <div className="chips active-filters" aria-label="Active filters">
@@ -231,19 +227,18 @@ function RecipeSearch() {
         <summary>{hasSearch ? "Narrow these results" : "Filters"}</summary>
         <div className="grid">
           {Object.entries({
-            cuisine: cuisines,
             mealType: meals,
             maxPrice: prices,
           }).map(([key, options], i) => (
             <label key={key}>
-              {["Cuisine", "Meal type", "Maximum price"][i]}
+              {["Meal type", "Maximum price"][i]}
               <select
                 value={filters[key] || ""}
                 onChange={(e) => change(key, e.target.value)}
               >
                 <option value="">Any</option>
                 {options.map((o, j) => (
-                  <option key={o} value={i === 2 ? j + 1 : o.toLowerCase()}>
+                  <option key={o} value={i === 1 ? j + 1 : o.toLowerCase()}>
                     {o}
                   </option>
                 ))}
@@ -269,26 +264,14 @@ function RecipeSearch() {
                 step=".1"
                 value={filters["min" + k] || 0}
                 onChange={(e) =>
-                  change("min" + k, e.target.value === "0" ? "" : e.target.value)
+                  change(
+                    "min" + k,
+                    e.target.value === "0" ? "" : e.target.value,
+                  )
                 }
               />
             </label>
           ))}
-          {!blended && (
-            <label>
-              Sort
-              <select
-                value={filters.sort || "taste"}
-                onChange={(e) => change("sort", e.target.value)}
-              >
-                {Object.entries(sorts).map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
         </div>
         <button
           onClick={() => {
@@ -300,18 +283,23 @@ function RecipeSearch() {
         </button>
       </details>
 
-      {filters.sort === "trending" && !blended && !onlyTrending && (
-        <p className="hint">
-          Trending works without filters. Showing the newest matches first.
-        </p>
-      )}
       <Cards
-        path={onlyTrending ? "/discover/trending" : "/recipes?" + params}
+        path={"/recipes?" + params}
         infinite
         empty="No matches. Try a different search or remove a filter."
       />
     </>
   );
+}
+
+/** Steps through items on a timer, for the rotating search example. */
+function useRotating(items: readonly string[], ms: number) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setI((n) => (n + 1) % items.length), ms);
+    return () => clearInterval(timer);
+  }, [items.length, ms]);
+  return items[i];
 }
 
 const cook = UserProfile.pick({

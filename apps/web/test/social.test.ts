@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { ApiContext } from "../src/api/context.js";
 import { discoverHandlers } from "../src/api/discover.js";
 import { socialHandlers } from "../src/api/social.js";
+import { recipeHandlers } from "../src/api/recipes.js";
 import * as t from "../src/db/schema.js";
 import { seed } from "../src/db/seed.js";
 import type { Db } from "../src/db/types.js";
@@ -90,6 +91,20 @@ describe("social", () => {
     const feed = await (await socialHandlers(ctx).feed(req("/f", viewer!.id))).json();
     expect(feed.items.length).toBeGreaterThan(0);
     expect(feed.items[0].text).toMatch(/ranked .* #\d+ in Taste/);
+  });
+});
+
+describe("search sort direction", () => {
+  const scores = async (url: string) => {
+    const page = await (await recipeHandlers(ctx).list(req(url))).json();
+    return page.items as { taste: { score: number }; overall: number | null }[];
+  };
+  it("low=taste orders least tasty first and hides overall", async () => {
+    const high = await scores("/r?sort=blend&wTaste=1&limit=50");
+    const low = await scores("/r?sort=blend&wTaste=1&low=taste&limit=50");
+    expect(high.length).toBeGreaterThan(1);
+    expect(low.map((i) => i.taste.score)).toEqual(high.map((i) => i.taste.score).reverse());
+    expect(low.every((i) => i.overall === null)).toBe(true);
   });
 });
 

@@ -43,7 +43,11 @@ export default function Cook() {
           Write your own
         </button>
       </div>
-      {mode === "import" ? <Import onWrite={() => pick("write")} /> : <Editor />}
+      {mode === "import" ? (
+        <Import onWrite={() => pick("write")} />
+      ) : (
+        <Editor />
+      )}
       <p className="hint">
         Own a recipe site? <a href="/claim">Claim your website</a>
       </p>

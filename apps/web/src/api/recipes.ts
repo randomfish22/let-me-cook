@@ -101,7 +101,24 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       }
 
       const num = (x: number | null, dir: 1 | -1) => (x ?? -1) * dir;
-      if (weights) items.sort((a, b) => b.overall! - a.overall!);
+      const low = new Set(q.low ?? []);
+      if (weights && low.size) {
+        // Low-first dimensions count as 10 minus their score. Overall is hidden
+        // because a flipped blend isn't a quality score.
+        const dims = (["taste", "ease", "cost"] as const).filter((d) => weights[d] > 0);
+        const total = dims.reduce((n, d) => n + weights[d], 0);
+        const key = new Map(
+          items.map((i) => {
+            const scores = { taste: i.taste.score, ease: i.ease.score, priceLevel: level.get(i.id) ?? null };
+            const sum = dims.reduce((n, d) => {
+              const v = blend(scores, { taste: 0, ease: 0, cost: 0, [d]: 1 })!;
+              return n + weights[d] * (low.has(d) ? 10 - v : v);
+            }, 0);
+            return [i.id, sum / total];
+          }),
+        );
+        items = items.map((i) => ({ ...i, overall: null })).sort((a, b) => key.get(b.id)! - key.get(a.id)!);
+      } else if (weights) items.sort((a, b) => b.overall! - a.overall!);
       else if (q.sort === "taste") items.sort((a, b) => num(b.taste.score, 1) - num(a.taste.score, 1));
       else if (q.sort === "ease") items.sort((a, b) => num(b.ease.score, 1) - num(a.ease.score, 1));
       else if (q.sort === "cost") items.sort((a, b) => (level.get(a.id) ?? 99) - (level.get(b.id) ?? 99));

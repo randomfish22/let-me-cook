@@ -99,6 +99,12 @@ export const RecipeQuery = z.object({
   wTaste: z.coerce.number().min(0).max(1).optional(),
   wEase: z.coerce.number().min(0).max(1).optional(),
   wCost: z.coerce.number().min(0).max(1).optional(),
+  /** Comma list of weighted dimensions to sort low-first, e.g. "taste,cost". */
+  low: z
+    .string()
+    .transform((v) => v.split(",").filter(Boolean))
+    .pipe(z.array(z.enum(["taste", "ease", "cost"])))
+    .optional(),
   minTaste: z.coerce.number().min(0).max(10).optional(),
   minEase: z.coerce.number().min(0).max(10).optional(),
   maxPrice: z.coerce.number().int().min(1).max(5).optional(),
