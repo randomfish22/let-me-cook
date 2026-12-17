@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  customType,
   index,
   integer,
   jsonb,
@@ -87,6 +88,12 @@ export const recipes = pgTable(
     ingredients: jsonb("ingredients").$type<Ingredient[]>().notNull(),
     steps: jsonb("steps").$type<string[]>().notNull(),
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    /** Cover photo ids, in order. Only original recipes carry photos (PLAN.md 4.3). */
+    photos: uuid("photos").array().notNull().default(sql`'{}'::uuid[]`),
+    /** One optional photo id per step, same order as steps. */
+    stepPhotos: jsonb("step_photos").$type<(string | null)[]>().notNull().default([]),
+    /** Dietary labels such as vegetarian or gluten_free. */
+    dietary: text("dietary").array().notNull().default(sql`'{}'::text[]`),
     contentHash: text("content_hash").notNull(),
     status: recipeStatus("status").notNull().default("published"),
     /** Near-verbatim copy of another recipe's steps: published, but queued for a human to glance at (PLAN.md 4.3). */
@@ -315,4 +322,25 @@ export const jobs = pgTable(
     uniqueIndex("jobs_pending_key_idx").on(t.type, t.key).where(sql`${t.status} = 'pending'`),
     index("jobs_due_idx").on(t.status, t.runAt),
   ],
+);
+
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (v) => Buffer.from(v),
+});
+
+/**
+ * Uploaded recipe photos, stored in Postgres so they work with no extra service.
+ * The browser shrinks each photo before upload; GET /photos/:id serves it with long caching.
+ */
+export const photos = pgTable(
+  "photos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    mime: text("mime").notNull(),
+    bytes: bytea("bytes").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("photos_user_idx").on(t.userId)],
 );

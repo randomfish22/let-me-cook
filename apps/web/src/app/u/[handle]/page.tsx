@@ -11,6 +11,7 @@ import {
   Card,
 } from "../../../components/shared";
 import { api } from "../../../lib/api";
+import { Combo } from "../../../components/combo";
 import { FOLLOW } from "../../../lib/labels";
 const match = z.object({ overlap: z.number(), percent: z.number().nullable() });
 export default function Profile() {
@@ -83,17 +84,16 @@ export default function Profile() {
                   {k === "taste" ? "Tastiest" : "Easiest"}
                 </button>
               ))}
-              <select
-                aria-label="Cuisine"
-                onChange={(e) => filter(e.target.value)}
-              >
-                <option value="">All cuisines</option>
-                {cuisines.map((c) => (
-                  <option key={c} value={c.toLowerCase()}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <Combo
+                label="Cuisine"
+                options={cuisines.map((c) => ({
+                  value: c.toLowerCase(),
+                  label: c,
+                }))}
+                value={cuisine}
+                onChange={filter}
+                placeholder="All cuisines"
+              />
             </div>
             <Load
               path={

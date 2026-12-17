@@ -12,6 +12,7 @@ import {
 } from "@letmecook/contract";
 import { Card, Load, Visibility, useTask } from "../../components/shared";
 import { api, ok } from "../../lib/api";
+import { Combo } from "../../components/combo";
 import { FOLLOW } from "../../lib/labels";
 
 const tabs = {
@@ -148,7 +149,6 @@ function Identity({
             <a href={"/u/" + me.handle + "/following"}>
               <b>{me.following}</b> {FOLLOW.following}
             </a>
-            <a href={"/u/" + me.handle}>Public profile</a>
           </div>
         )}
       </div>
@@ -225,15 +225,16 @@ function CookedHistory({
     <>
       <div className="row">
         <h2>What you’ve cooked</h2>
-        <select
-          aria-label="Order"
+        <Combo
+          label="Order"
+          options={[
+            { value: "recent", label: "Most recent" },
+            { value: "taste", label: "Your tastiest" },
+            { value: "ease", label: "Your easiest" },
+          ]}
           value={order}
-          onChange={(e) => setOrder(e.target.value as typeof order)}
-        >
-          <option value="recent">Most recent</option>
-          <option value="taste">Your tastiest</option>
-          <option value="ease">Your easiest</option>
-        </select>
+          onChange={(v) => setOrder((v || "recent") as typeof order)}
+        />
       </div>
       {!knowsRatings && (
         <p className="hint">Couldn’t load your own scores right now.</p>

@@ -7,6 +7,7 @@ import * as t from "../db/schema.js";
 import type { ApiContext } from "./context.js";
 import { requireUser } from "./context.js";
 import { HttpError, body, handle, json, query } from "./http.js";
+import { checkPhotos } from "./photos.js";
 import { rateLimit } from "./rateLimit.js";
 
 const MIN_RATINGS_TO_SHOW = 3;
@@ -52,6 +53,8 @@ export async function summaries(ctx: ApiContext, ids: string[]): Promise<RecipeS
         ease: display(sc.find((s) => s.dimension === "ease")),
         cost: cost && cost.ratingCount > 0 ? dollarSigns(cost.score) : null,
         overall: null,
+        cover: x.r.photos[0] ?? null,
+        dietary: x.r.dietary as RecipeSummary["dietary"],
       },
     ];
   });
@@ -65,6 +68,7 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       if (q.q) conds.push(or(ilike(t.recipes.title, `%${q.q}%`), sql`${t.recipes.tags} @> ARRAY[${q.q.toLowerCase()}]::text[]`)!);
       if (q.cuisine) conds.push(sql`${t.recipes.cuisineId} = (select id from ${t.cuisines} where slug = ${q.cuisine})`);
       if (q.mealType) conds.push(eq(t.recipes.mealType, q.mealType));
+      if (q.dietary?.length) conds.push(sql`${t.recipes.dietary} @> ARRAY[${sql.join(q.dietary.map((d) => sql`${d}`), sql`, `)}]::text[]`);
       if (q.maxTotalMin) conds.push(sql`coalesce(${t.recipes.prepMin},0) + coalesce(${t.recipes.cookMin},0) <= ${q.maxTotalMin}`);
 
       const candidates = await ctx.db
@@ -158,6 +162,8 @@ export const recipeHandlers = (ctx: ApiContext) => ({
         steps: row.steps,
         tags: row.tags,
         sourceUrl: row.sourceUrl,
+        photos: row.photos,
+        stepPhotos: row.stepPhotos,
         attribution: row.sourceSite ? `Original recipe at ${row.sourceSite}` : null,
         myRating,
       });
@@ -173,6 +179,9 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       const edits = await body(req, RecipeInput.partial());
       const ingredients = edits.ingredients ?? row.ingredients;
       const steps = edits.steps ?? row.steps;
+      const photos = row.sourceType === "original" ? (edits.photos ?? row.photos) : [];
+      const stepPhotos = row.sourceType === "original" ? (edits.stepPhotos ?? row.stepPhotos).slice(0, steps.length) : [];
+      await checkPhotos(ctx, userId, [...photos, ...stepPhotos], [...row.photos, ...row.stepPhotos.filter((x): x is string => !!x)]);
       const contentHash = exactHash(ingredients.map((i) => i.raw), steps);
       if (contentHash !== row.contentHash) {
         const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
@@ -188,7 +197,8 @@ export const recipeHandlers = (ctx: ApiContext) => ({
           prepMin: edits.prepMin === undefined ? row.prepMin : edits.prepMin,
           cookMin: edits.cookMin === undefined ? row.cookMin : edits.cookMin,
           tags: edits.tags ? edits.tags.map((x) => x.toLowerCase()) : row.tags,
-          ingredients, steps, contentHash,
+          dietary: edits.dietary ?? row.dietary,
+          ingredients, steps, contentHash, photos, stepPhotos,
         })
         .where(eq(t.recipes.id, id));
       return json({ id });
@@ -199,6 +209,8 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       const userId = await requireUser(ctx, req);
       await rateLimit(ctx.db, "recipeCreate", userId);
       const input = await body(req, RecipeInput);
+      const stepPhotos = input.stepPhotos.slice(0, input.steps.length);
+      await checkPhotos(ctx, userId, [...input.photos, ...stepPhotos]);
       const contentHash = exactHash(input.ingredients.map((i) => i.raw), input.steps);
       const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
       if (dupe) {
@@ -226,6 +238,9 @@ export const recipeHandlers = (ctx: ApiContext) => ({
           ingredients: input.ingredients,
           steps: input.steps,
           tags: input.tags.map((x) => x.toLowerCase()),
+          photos: input.photos,
+          stepPhotos,
+          dietary: input.dietary,
           contentHash,
         })
         .returning({ id: t.recipes.id });

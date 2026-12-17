@@ -36,6 +36,21 @@ export const IngredientSchema = z.object({
   note: z.string().nullable(),
 });
 
+/** Dietary labels a recipe can carry. */
+export const Dietary = z.enum(["vegetarian", "vegan", "pescatarian", "gluten_free", "dairy_free", "nut_free"]);
+export const DIETARY_LABELS: Record<z.infer<typeof Dietary>, string> = {
+  vegetarian: "Vegetarian",
+  vegan: "Vegan",
+  pescatarian: "Pescatarian",
+  gluten_free: "Gluten-free",
+  dairy_free: "Dairy-free",
+  nut_free: "Nut-free",
+};
+/** GET /photos/:id serves this; POST /photos returns { id }. */
+export const photoUrl = (id: string) => `/api/${API_VERSION}/photos/${id}`;
+export const MAX_COVER_PHOTOS = 8;
+export const MAX_PHOTO_BYTES = 1_500_000;
+
 export const RecipeSummary = z.object({
   id: z.string(),
   title: z.string(),
@@ -51,6 +66,9 @@ export const RecipeSummary = z.object({
   cost: z.string().nullable(),
   /** Blended 0-10 for the current search, when weights were supplied. */
   overall: z.number().min(0).max(10).nullable(),
+  /** First cover photo id, for cards. */
+  cover: z.string().nullable().default(null),
+  dietary: z.array(Dietary).default([]),
 });
 export type RecipeSummary = z.infer<typeof RecipeSummary>;
 
@@ -63,6 +81,8 @@ export const RecipeDetail = RecipeSummary.extend({
   steps: z.array(z.string()),
   tags: z.array(z.string()),
   sourceUrl: z.string().url().nullable(),
+  photos: z.array(z.string()).default([]),
+  stepPhotos: z.array(z.string().nullable()).default([]),
   /** "Original recipe at example.com" */
   attribution: z.string().nullable(),
   myRating: z
@@ -81,6 +101,9 @@ export const RecipeInput = z.object({
   ingredients: z.array(IngredientSchema).min(2),
   steps: z.array(z.string().min(3)).min(2),
   tags: z.array(z.string()).max(20).default([]),
+  photos: z.array(z.string().uuid()).max(8).default([]),
+  stepPhotos: z.array(z.string().uuid().nullable()).default([]),
+  dietary: z.array(Dietary).default([]),
 });
 
 export const Weights = z.object({
@@ -108,6 +131,12 @@ export const RecipeQuery = z.object({
   minTaste: z.coerce.number().min(0).max(10).optional(),
   minEase: z.coerce.number().min(0).max(10).optional(),
   maxPrice: z.coerce.number().int().min(1).max(5).optional(),
+  /** Comma list; a recipe must carry every label. */
+  dietary: z
+    .string()
+    .transform((v) => v.split(",").filter(Boolean))
+    .pipe(z.array(Dietary))
+    .optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

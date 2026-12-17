@@ -50,6 +50,13 @@
       "when": 1797480730928,
       "tag": "0006_sync_cooked_privacy",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797480988608,
+      "tag": "0007_recipe_photos_dietary",
+      "breakpoints": true
     }
   ]
 }

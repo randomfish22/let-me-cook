@@ -1,14 +1,38 @@
 "use client";
 import { useState } from "react";
-import { RecipeInput } from "@letmecook/contract";
+import { DIETARY_LABELS, Dietary, RecipeInput } from "@letmecook/contract";
 import type { z } from "zod";
 import { api, created } from "../lib/api";
 import { cuisines, meals, useTask } from "./shared";
-function Rows({ name, initial }: { name: string; initial: string[] }) {
-  const [rows, set] = useState([
+import { Combo } from "./combo";
+import { CoverPhotos, StepPhoto } from "./photos";
+function Rows({
+  name,
+  initial,
+  photos,
+  onPhotos,
+}: {
+  name: string;
+  initial: string[];
+  /** One photo id or null per row, when rows take photos. */
+  photos?: (string | null)[];
+  onPhotos?: (photos: (string | null)[]) => void;
+}) {
+  const [rows, setRows] = useState([
     ...initial,
     ...Array<string>(Math.max(0, 2 - initial.length)).fill(""),
   ]);
+  // Rows and their photos move together.
+  const set = (next: string[], keep: (i: number) => number | null) => {
+    setRows(next);
+    if (photos && onPhotos)
+      onPhotos(
+        next.map((_, i) => {
+          const from = keep(i);
+          return from === null ? null : (photos[from] ?? null);
+        }),
+      );
+  };
   return (
     <section>
       <h2>{name}s</h2>
@@ -23,21 +47,40 @@ function Rows({ name, initial }: { name: string; initial: string[] }) {
             placeholder={name + " " + (i + 1)}
             value={v}
             onChange={(e) =>
-              set(rows.map((s, j) => (j === i ? e.target.value : s)))
+              set(
+                rows.map((s, j) => (j === i ? e.target.value : s)),
+                (j) => j,
+              )
             }
           />
+          {onPhotos && (
+            <StepPhoto
+              step={i + 1}
+              value={photos?.[i] ?? null}
+              onChange={(id) =>
+                onPhotos(
+                  rows.map((_, j) => (j === i ? id : (photos?.[j] ?? null))),
+                )
+              }
+            />
+          )}
           {rows.length > 2 && (
             <button
               aria-label={"Remove " + name + " " + (i + 1)}
               type="button"
-              onClick={() => set(rows.filter((_, j) => i !== j))}
+              onClick={() =>
+                set(
+                  rows.filter((_, j) => i !== j),
+                  (j) => (j < i ? j : j + 1),
+                )
+              }
             >
               ×
             </button>
           )}
         </div>
       ))}
-      <button type="button" onClick={() => set([...rows, ""])}>
+      <button type="button" onClick={() => set([...rows, ""], (j) => j)}>
         + Add {name.toLowerCase()}
       </button>
     </section>
@@ -47,12 +90,22 @@ export function Editor({
   initial,
   id,
   draft,
+  allowPhotos = false,
 }: {
   initial?: z.infer<typeof RecipeInput>;
   id?: string;
   draft?: string;
+  /** Only recipes you wrote take photos; imports never copy the source's photos. */
+  allowPhotos?: boolean;
 }) {
   const t = useTask();
+  const [photos, setPhotos] = useState<string[]>(initial?.photos ?? []);
+  const [stepPhotos, setStepPhotos] = useState<(string | null)[]>(
+    initial?.stepPhotos ?? [],
+  );
+  const [dietary, setDietary] = useState<z.infer<typeof Dietary>[]>(
+    initial?.dietary ?? [],
+  );
   return (
     <form
       onSubmit={(e) => {
@@ -87,6 +140,15 @@ export function Editor({
             steps: f.getAll("Step").map((s) => String(s).trim()),
             // No tags field for now; keep any the recipe already has.
             tags: initial?.tags ?? [],
+            dietary,
+            ...(allowPhotos
+              ? {
+                  photos,
+                  stepPhotos: f
+                    .getAll("Step")
+                    .map((_, i) => stepPhotos[i] ?? null),
+                }
+              : {}),
           });
           if (!parsed.success)
             throw Error(
@@ -128,38 +190,28 @@ export function Editor({
         />
       </label>
       <div className="grid">
-        <label>
-          Cuisine
-          <input
-            name="cuisine"
-            list="cuisines"
-            readOnly={!!id}
-            defaultValue={initial?.cuisine ?? ""}
-          />
-          {id && <small>Cuisine can’t be changed after publishing.</small>}
-        </label>
-        <datalist id="cuisines">
-          {cuisines.map((c) => (
-            <option key={c}>{c}</option>
-          ))}
-        </datalist>
-        <label>
-          Meal type
-          {/* A fixed list, so the Search meal filter always matches. */}
-          <select name="mealType" defaultValue={initial?.mealType ?? ""}>
-            <option value="">Choose one</option>
-            {[
-              ...meals,
-              ...(initial?.mealType && !meals.includes(initial.mealType)
-                ? [initial.mealType]
-                : []),
-            ].map((m) => (
-              <option key={m} value={m}>
-                {m[0]!.toUpperCase() + m.slice(1)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Combo
+          label="Cuisine"
+          name="cuisine"
+          options={cuisines}
+          allowCustom
+          readOnly={!!id}
+          defaultValue={initial?.cuisine ?? ""}
+          placeholder="Italian, Thai…"
+          hint={id ? "Cuisine can’t be changed after publishing." : undefined}
+        />
+        <Combo
+          label="Meal type"
+          name="mealType"
+          options={[
+            ...meals,
+            ...(initial?.mealType && !meals.includes(initial.mealType)
+              ? [initial.mealType]
+              : []),
+          ].map((m) => ({ value: m, label: m[0]!.toUpperCase() + m.slice(1) }))}
+          defaultValue={initial?.mealType ?? ""}
+          placeholder="Dinner, dessert…"
+        />
         {(["servings", "prepMin", "cookMin"] as const).map((k, i) => (
           <label key={k}>
             {["Servings", "Prep minutes", "Cook minutes"][i]}
@@ -172,11 +224,38 @@ export function Editor({
           </label>
         ))}
       </div>
+      <fieldset className="dietary">
+        <legend>
+          Dietary <small>optional, tap any that fit</small>
+        </legend>
+        <div className="chips">
+          {Dietary.options.map((d) => (
+            <button
+              key={d}
+              type="button"
+              aria-pressed={dietary.includes(d)}
+              onClick={() =>
+                setDietary((old) =>
+                  old.includes(d) ? old.filter((x) => x !== d) : [...old, d],
+                )
+              }
+            >
+              {DIETARY_LABELS[d]}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      {allowPhotos && <CoverPhotos value={photos} onChange={setPhotos} />}
       <Rows
         name="Ingredient"
         initial={initial?.ingredients.map((i) => i.raw) ?? []}
       />
-      <Rows name="Step" initial={initial?.steps ?? []} />
+      <Rows
+        name="Step"
+        initial={initial?.steps ?? []}
+        photos={allowPhotos ? stepPhotos : undefined}
+        onPhotos={allowPhotos ? setStepPhotos : undefined}
+      />
       {t.notice}
       <button disabled={t.busy}>
         {id ? "Save changes" : draft ? "Confirm import" : "Publish recipe"}

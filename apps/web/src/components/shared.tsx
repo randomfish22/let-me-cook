@@ -4,7 +4,15 @@ import { api, Failure, created } from "../lib/api";
 import { useSession, SessionProvider, signOut } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { z } from "zod";
-import { Page, RecipeSummary, Privacy } from "@letmecook/contract";
+import { Combo } from "./combo";
+import { FOLLOW } from "../lib/labels";
+import {
+  DIETARY_LABELS,
+  Page,
+  RecipeSummary,
+  Privacy,
+  photoUrl,
+} from "@letmecook/contract";
 export function Shell({ children }: { children: ReactNode }) {
   return (
     <SessionProvider>
@@ -19,8 +27,18 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 const sections = [
   { url: "/", name: "Discover", match: ["/"], auth: false },
-  { url: "/search", name: "Search", match: ["/search", "/recipes"], auth: false },
-  { url: "/cook", name: "Cook", match: ["/cook", "/import", "/claim"], auth: true },
+  {
+    url: "/search",
+    name: "Search",
+    match: ["/search", "/recipes"],
+    auth: false,
+  },
+  {
+    url: "/cook",
+    name: "Cook",
+    match: ["/cook", "/import", "/claim"],
+    auth: true,
+  },
   {
     url: "/profile",
     name: "Profile",
@@ -190,11 +208,17 @@ export function Card({
 }) {
   return (
     <article>
+      {r.cover && (
+        <a className="card-cover" href={"/recipes/" + r.id} tabIndex={-1}>
+          <img src={photoUrl(r.cover)} alt="" loading="lazy" />
+        </a>
+      )}
       <div className="meta">
         {[
           r.cuisine,
           r.mealType,
           r.totalMin != null ? r.totalMin + " min" : null,
+          ...r.dietary.map((d) => DIETARY_LABELS[d]),
         ]
           .filter(Boolean)
           .join("  ·  ")}
@@ -296,17 +320,23 @@ export const cuisines =
     " ",
   );
 export const meals = "breakfast lunch dinner snack dessert".split(" ");
+const privacyLabels = {
+  public: "Public",
+  followers: "Only " + FOLLOW.followers,
+  private: "Only me",
+};
 export function Visibility({ optional = false }) {
   return (
-    <label>
-      Privacy
-      <select name="privacy">
-        {optional && <option value="">Keep current setting</option>}
-        {Privacy.options.map((p) => (
-          <option key={p}>{p}</option>
-        ))}
-      </select>
-    </label>
+    <Combo
+      label="Privacy"
+      name="privacy"
+      defaultValue={optional ? "" : "public"}
+      placeholder={optional ? "Keep current setting" : "Public"}
+      options={Privacy.options.map((p) => ({
+        value: p,
+        label: privacyLabels[p],
+      }))}
+    />
   );
 }
 export function Report({
@@ -338,16 +368,14 @@ export function Report({
           });
         }}
       >
-        <label>
-          Reason
-          <select name="reason">
-            <option>Spam</option>
-            <option>Copyright</option>
-            <option>Abuse</option>
-            <option>Inaccurate</option>
-            <option>Other</option>
-          </select>
-        </label>
+        <Combo
+          label="Reason"
+          name="reason"
+          defaultValue="spam"
+          options={["Spam", "Copyright", "Abuse", "Inaccurate", "Other"].map(
+            (r) => ({ value: r.toLowerCase(), label: r }),
+          )}
+        />
         <label>
           Details
           <textarea maxLength={1000} name="details" />

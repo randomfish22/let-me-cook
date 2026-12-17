@@ -1,7 +1,8 @@
 "use client";
 import { useState, useEffect } from "react";
 import { z } from "zod";
-import { UserProfile } from "@letmecook/contract";
+import { DIETARY_LABELS, Dietary, UserProfile } from "@letmecook/contract";
+import { Combo } from "../../components/combo";
 import { Cards, cuisines, meals } from "../../components/shared";
 import { api, Failure } from "../../lib/api";
 import { FOLLOW } from "../../lib/labels";
@@ -48,6 +49,7 @@ const filterNames: Record<string, string> = {
   maxTotalMin: "Under",
   minTaste: "Taste at least",
   minEase: "Ease at least",
+  dietary: "Dietary",
 };
 type Filters = Record<string, string>;
 
@@ -84,6 +86,7 @@ function RecipeSearch() {
     const p = new URLSearchParams(location.search);
     const init: Filters = {};
     for (const k of [
+      "dietary",
       "q",
       "cuisine",
       "mealType",
@@ -156,7 +159,14 @@ function RecipeSearch() {
         ? v + " min"
         : k === "cuisine"
           ? (cuisines.find((c) => c.toLowerCase() === v) ?? v)
-          : v;
+          : k === "dietary"
+            ? v
+                .split(",")
+                .map(
+                  (d) => DIETARY_LABELS[d as keyof typeof DIETARY_LABELS] ?? d,
+                )
+                .join(", ")
+            : v;
   const hasSearch = !!filters.q || narrowing.length > 0;
 
   return (
@@ -226,25 +236,23 @@ function RecipeSearch() {
       <details className="refine" open={hasSearch || undefined}>
         <summary>{hasSearch ? "Narrow these results" : "Filters"}</summary>
         <div className="grid">
-          {Object.entries({
-            mealType: meals,
-            maxPrice: prices,
-          }).map(([key, options], i) => (
-            <label key={key}>
-              {["Meal type", "Maximum price"][i]}
-              <select
-                value={filters[key] || ""}
-                onChange={(e) => change(key, e.target.value)}
-              >
-                <option value="">Any</option>
-                {options.map((o, j) => (
-                  <option key={o} value={i === 1 ? j + 1 : o.toLowerCase()}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
+          <Combo
+            label="Meal type"
+            options={meals.map((m) => ({
+              value: m,
+              label: m[0]!.toUpperCase() + m.slice(1),
+            }))}
+            value={filters.mealType || ""}
+            onChange={(v) => change("mealType", v)}
+            placeholder="Any"
+          />
+          <Combo
+            label="Maximum price"
+            options={prices.map((p, j) => ({ value: String(j + 1), label: p }))}
+            value={filters.maxPrice || ""}
+            onChange={(v) => change("maxPrice", v)}
+            placeholder="Any"
+          />
           <label>
             Maximum minutes
             <input
@@ -273,6 +281,31 @@ function RecipeSearch() {
             </label>
           ))}
         </div>
+        <fieldset className="dietary">
+          <legend>Dietary</legend>
+          <div className="chips">
+            {Dietary.options.map((d) => {
+              const on = (filters.dietary || "").split(",").includes(d);
+              return (
+                <button
+                  key={d}
+                  aria-pressed={on}
+                  onClick={() => {
+                    const cur = (filters.dietary || "")
+                      .split(",")
+                      .filter(Boolean);
+                    change(
+                      "dietary",
+                      (on ? cur.filter((x) => x !== d) : [...cur, d]).join(","),
+                    );
+                  }}
+                >
+                  {DIETARY_LABELS[d]}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
         <button
           onClick={() => {
             setText("");

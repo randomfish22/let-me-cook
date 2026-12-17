@@ -137,7 +137,7 @@ export const importHandlers = (ctx: ApiContext) => ({
           title: merged.title, description: merged.description ?? null, cuisineId,
           mealType: merged.mealType ?? null, servings: merged.servings ?? null,
           prepMin: merged.prepMin ?? null, cookMin: merged.cookMin ?? null,
-          ingredients: merged.ingredients, steps, tags: merged.tags ?? [], contentHash, flaggedNearCopy: flagged,
+          ingredients: merged.ingredients, steps, tags: merged.tags ?? [], dietary: merged.dietary ?? [], contentHash, flaggedNearCopy: flagged,
         })
         .returning({ id: t.recipes.id });
       await ctx.db.update(t.imports).set({ status: "confirmed", existingRecipeId: row!.id }).where(eq(t.imports.id, importId));

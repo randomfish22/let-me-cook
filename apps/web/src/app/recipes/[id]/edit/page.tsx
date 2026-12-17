@@ -9,7 +9,13 @@ export default function Edit() {
     <main className="editor">
       <h1>Edit recipe</h1>
       <Load path={"/recipes/" + id} schema={RecipeDetail}>
-        {(r) => <Editor initial={r} id={id} />}
+        {(r) => (
+          <Editor
+            initial={r}
+            id={id}
+            allowPhotos={r.sourceType === "original"}
+          />
+        )}
       </Load>
     </main>
   );

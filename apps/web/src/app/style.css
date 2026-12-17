@@ -462,3 +462,231 @@ button.quiet {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* Searchable dropdown (components/combo.tsx) */
+.combo {
+  position: relative;
+  margin: 12px 0;
+  min-width: 160px;
+}
+.row .combo {
+  flex: 0 1 220px;
+  margin: 0;
+}
+.combo > label {
+  margin: 0 0 5px;
+}
+.combo-field {
+  position: relative;
+}
+.combo-field input {
+  width: 100%;
+  padding-right: 64px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.combo-field input:focus {
+  cursor: text;
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+.combo-field input[readonly] {
+  background: #f3efe6;
+  cursor: default;
+}
+.combo-caret {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: #8a7d6a;
+}
+.combo-clear {
+  position: absolute;
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 0;
+  padding: 2px 8px;
+  background: none;
+  color: #8a7d6a;
+  font-size: 1.1rem;
+}
+.combo-clear:hover {
+  background: #efeae0;
+  color: var(--ink);
+}
+.combo-list {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  margin: 6px 0 0;
+  padding: 6px;
+  list-style: none;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 30px #39231022;
+}
+.combo-list li {
+  padding: 9px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-weight: 400;
+}
+.combo-list li.active {
+  background: #efeae0;
+}
+.combo-list li[aria-selected="true"] {
+  font-weight: 700;
+  color: var(--green);
+}
+.combo-list .combo-empty {
+  color: #8a7d6a;
+  cursor: default;
+}
+
+/* Photos and dietary labels */
+fieldset.dietary {
+  border: 0;
+  padding: 0;
+  margin: 18px 0;
+}
+fieldset.dietary legend,
+.photos h2 small,
+legend small {
+  font-weight: 650;
+}
+legend small,
+.photos h2 small {
+  color: #8a7d6a;
+  font-weight: 400;
+  font-size: 0.85rem;
+}
+fieldset.dietary .chips {
+  margin: 8px 0 0;
+}
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 12px;
+}
+.photo-grid figure,
+.photo-add,
+.photo-busy {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 4 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.photo-grid img,
+.step-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.photo-add {
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px dashed var(--line);
+}
+.photo-add:hover {
+  border-color: var(--green);
+  background: var(--paper);
+  color: var(--green);
+}
+.photo-busy {
+  display: grid;
+  place-items: center;
+  background: #efeae0;
+  font-size: 0.9rem;
+}
+.photo-grid .badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  background: var(--green);
+  color: white;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 8px;
+}
+.photo-tools {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: flex;
+  gap: 4px;
+}
+.photo-tools button,
+.step-photo figure button {
+  min-height: 0;
+  padding: 3px 9px;
+  background: #fffdf6e6;
+  color: var(--ink);
+  border-radius: 8px;
+}
+.step-photo {
+  flex: 0 0 auto;
+}
+.step-photo figure {
+  position: relative;
+  margin: 0;
+  width: 96px;
+  height: 72px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.step-photo figure button {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+}
+.photo-add.small {
+  aspect-ratio: auto;
+  min-height: 46px;
+  padding: 8px 12px;
+  font-size: 0.9rem;
+}
+.card-cover {
+  display: block;
+  width: calc(100% + 44px);
+  margin: -22px -22px 16px;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 18px 18px 0 0;
+}
+.card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.gallery {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  margin: 18px 0;
+  padding-bottom: 6px;
+}
+.gallery img {
+  flex: 0 0 min(560px, 85%);
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 18px;
+  scroll-snap-align: start;
+}
+.step-img {
+  display: block;
+  margin: 10px 0 16px;
+  max-width: min(420px, 100%);
+  border-radius: 14px;
+}

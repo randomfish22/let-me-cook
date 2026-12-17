@@ -46,7 +46,7 @@ export default function Cook() {
       {mode === "import" ? (
         <Import onWrite={() => pick("write")} />
       ) : (
-        <Editor />
+        <Editor allowPhotos />
       )}
       <p className="hint">
         Own a recipe site? <a href="/claim">Claim your website</a>

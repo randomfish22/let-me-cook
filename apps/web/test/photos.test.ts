@@ -1,0 +1,74 @@
+import { RecipeDetail, RecipeSummary } from "@letmecook/contract";
+import { beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+import type { ApiContext } from "../src/api/context.js";
+import { photoHandlers } from "../src/api/photos.js";
+import { recipeHandlers } from "../src/api/recipes.js";
+import type { Db } from "../src/db/types.js";
+import { makeUser, testDb } from "./helpers.js";
+
+let db: Db;
+let ctx: ApiContext;
+beforeAll(async () => {
+  db = await testDb();
+  ctx = { db, getUserId: async (req) => req.headers.get("x-user") };
+}, 60_000);
+
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const upload = (user: string, bytes: Uint8Array = PNG, type = "image/png") =>
+  photoHandlers(ctx).upload(new Request("http://t/photos", { method: "POST", headers: { "x-user": user, "content-type": type }, body: new Blob([bytes as BlobPart]) }));
+const post = (url: string, user: string, data: unknown, method = "POST") =>
+  new Request(`http://t${url}`, { method, headers: { "content-type": "application/json", "x-user": user }, body: JSON.stringify(data) });
+const recipe = (title: string, extra: object = {}) => ({
+  title,
+  ingredients: [
+    { raw: `1 cup ${title}`, quantity: 1, unit: "cup", name: title, note: null },
+    { raw: "1 egg", quantity: 1, unit: null, name: "egg", note: null },
+  ],
+  steps: [`Stir the ${title}`, "Serve it warm"],
+  ...extra,
+});
+
+describe("photos", () => {
+  it("uploads, serves with long caching, and rejects other types", async () => {
+    const u = await makeUser(db);
+    const res = await upload(u.id);
+    expect(res.status).toBe(201);
+    const { id } = await res.json();
+    const shown = await photoHandlers(ctx).show(new Request("http://t"), id);
+    expect(shown.headers.get("content-type")).toBe("image/png");
+    expect(shown.headers.get("cache-control")).toContain("immutable");
+    expect(new Uint8Array(await shown.arrayBuffer())).toEqual(PNG);
+    expect((await upload(u.id, PNG, "text/html")).status).toBe(415);
+  });
+
+  it("recipes keep cover and step photos and refuse someone else's photo", async () => {
+    const [me, other] = await Promise.all([makeUser(db), makeUser(db)]);
+    const a = (await (await upload(me.id)).json()).id;
+    const b = (await (await upload(me.id)).json()).id;
+    const theirs = (await (await upload(other.id)).json()).id;
+    const h = recipeHandlers(ctx);
+    const res = await h.create(post("/r", me.id, recipe("Basil", { photos: [a, b], stepPhotos: [null, a], dietary: ["vegetarian"] })));
+    expect(res.status).toBe(201);
+    const { id } = await res.json();
+    const d = RecipeDetail.parse(await (await h.detail(new Request("http://t"), id)).json());
+    expect(d.photos).toEqual([a, b]);
+    expect(d.stepPhotos).toEqual([null, a]);
+    expect(d.cover).toBe(a);
+    expect(d.dietary).toEqual(["vegetarian"]);
+    expect((await h.create(post("/r", me.id, recipe("Mint", { photos: [theirs] })))).status).toBe(400);
+    // Editing keeps photos already on the recipe and can reorder them.
+    expect((await h.update(post(`/r/${id}`, me.id, { photos: [b, a] }, "PATCH"), id)).status).toBe(200);
+  });
+
+  it("search filters by dietary labels", async () => {
+    const me = await makeUser(db);
+    const h = recipeHandlers(ctx);
+    await h.create(post("/r", me.id, recipe("Tofu", { dietary: ["vegan", "vegetarian"] })));
+    await h.create(post("/r", me.id, recipe("Steak")));
+    const page = z.object({ items: z.array(RecipeSummary) }).parse(
+      await (await h.list(new Request("http://t/r?dietary=vegan,vegetarian&sort=newest"))).json(),
+    );
+    expect(page.items.map((i) => i.title)).toEqual(["Tofu"]);
+  });
+});

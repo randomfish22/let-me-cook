@@ -1,5 +1,11 @@
 "use client";
-import { RecipeDetail, ListSummary, Page } from "@letmecook/contract";
+import {
+  DIETARY_LABELS,
+  RecipeDetail,
+  ListSummary,
+  Page,
+  photoUrl,
+} from "@letmecook/contract";
 import { useParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useState } from "react";
@@ -25,9 +31,27 @@ export default function Recipe() {
         {(r, refresh) => (
           <>
             <div className="meta">
-              {[r.cuisine, r.mealType, ...r.tags].filter(Boolean).join(" · ")}
+              {[
+                r.cuisine,
+                r.mealType,
+                ...r.dietary.map((d) => DIETARY_LABELS[d]),
+                ...r.tags,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </div>
             <h1>{r.title}</h1>
+            {r.photos.length > 0 && (
+              <div className="gallery" aria-label="Photos">
+                {r.photos.map((p, n) => (
+                  <img
+                    key={p}
+                    src={photoUrl(p)}
+                    alt={r.title + " photo " + (n + 1)}
+                  />
+                ))}
+              </div>
+            )}
             <Attribution r={r} />
             {r.sourceUrl && (
               <p>
@@ -128,7 +152,17 @@ export default function Recipe() {
                 <h2>Method</h2>
                 <ol>
                   {r.steps.map((s, n) => (
-                    <li key={n}>{s}</li>
+                    <li key={n}>
+                      {s}
+                      {r.stepPhotos[n] && (
+                        <img
+                          className="step-img"
+                          src={photoUrl(r.stepPhotos[n]!)}
+                          alt={"Step " + (n + 1)}
+                          loading="lazy"
+                        />
+                      )}
+                    </li>
                   ))}
                 </ol>
               </section>

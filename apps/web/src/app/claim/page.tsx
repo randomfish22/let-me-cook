@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { Combo } from "../../components/combo";
 import { z } from "zod";
 import { DomainClaim } from "@letmecook/contract";
 import { api } from "../../lib/api";
@@ -45,14 +46,16 @@ export default function Claim() {
               minLength={3}
             />
           </label>
-          <label>
-            Verification method
-            <select name="method">
-              <option value="dns">DNS TXT record</option>
-              <option value="meta">Meta tag</option>
-              <option value="file">File</option>
-            </select>
-          </label>
+          <Combo
+            label="Verification method"
+            name="method"
+            defaultValue="dns"
+            options={[
+              { value: "dns", label: "DNS TXT record" },
+              { value: "meta", label: "Meta tag" },
+              { value: "file", label: "File" },
+            ]}
+          />
           <button disabled={t.busy}>Get instructions</button>
         </form>
       ) : (

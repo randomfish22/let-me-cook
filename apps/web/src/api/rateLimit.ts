@@ -14,6 +14,7 @@ export const LIMITS = {
   ratingStart: { max: 60, windowSec: 3600 },
   ratingAnswer: { max: 600, windowSec: 3600 },
   recipeCreate: { max: 20, windowSec: 86400 },
+  photoUpload: { max: 150, windowSec: 86400 },
   importCreate: { max: 20, windowSec: 86400 },
   follow: { max: 100, windowSec: 3600 },
   report: { max: 20, windowSec: 86400 },
