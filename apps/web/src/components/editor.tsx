@@ -257,7 +257,7 @@ export function Editor({
         onPhotos={allowPhotos ? setStepPhotos : undefined}
       />
       {t.notice}
-      <button disabled={t.busy}>
+      <button className="submit" disabled={t.busy}>
         {id ? "Save changes" : draft ? "Confirm import" : "Publish recipe"}
       </button>
     </form>

@@ -837,3 +837,9 @@ button.link-button {
 button.link-button:hover {
   color: var(--red);
 }
+
+/* Recipe editor: keep the submit button off the last "Add step" button */
+form button.submit {
+  display: block;
+  margin-top: 20px;
+}
