@@ -7,7 +7,7 @@ import { recipeHandlers } from "../src/api/recipes.js";
 import * as t from "../src/db/schema.js";
 import { seed } from "../src/db/seed.js";
 import type { Db } from "../src/db/types.js";
-import { makeUser, testDb } from "./helpers.js";
+import { makeRecipe, makeUser, testDb } from "./helpers.js";
 
 let db: Db;
 let ctx: ApiContext;
@@ -123,6 +123,18 @@ describe("discovery", () => {
     const [r] = await db.select().from(t.recipes).limit(1);
     expect((await d.similar(req("/s"), r!.id)).status).toBe(200);
     expect((await d.similar(req("/s"), "00000000-0000-0000-0000-000000000000")).status).toBe(404);
+  });
+
+  it("trending puts a loved real recipe ahead of new ones and placeholders", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const cook = await makeUser(db, "realcook");
+    const loved = await makeRecipe(db, { authorId: cook.id, title: "Loved lasagna" });
+    await db.update(t.recipes).set({ createdAt: new Date(Date.now() - 10 * DAY) }).where(eq(t.recipes.id, loved.id));
+    await db.insert(t.userRatings).values({ userId: cook.id, recipeId: loved.id, tasteBucket: "loved", completedAt: new Date(Date.now() - 2 * DAY) });
+    const fresh = await makeRecipe(db, { authorId: cook.id, title: "Brand new soup" });
+    const items: { id: string }[] = (await (await discoverHandlers(ctx).trending()).json()).items;
+    expect(items.slice(0, 2).map((i) => i.id)).toEqual([loved.id, fresh.id]);
+    expect(items.length).toBe(20); // placeholders still fill the rest
   });
 
   it("for-you gives new users a cold-start fallback", async () => {

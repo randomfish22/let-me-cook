@@ -1,14 +1,17 @@
 import { tasteMatch } from "@letmecook/core";
 import { ingredientOverlap } from "@letmecook/importer";
-import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, ne, or, sql } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, handle, json } from "./http.js";
+import { PLACEHOLDER_DOMAIN } from "../db/placeholders.js";
 import { summaries } from "./recipes.js";
 
 const HALF_LIFE_DAYS = 7;
 const NEW_HALF_LIFE_DAYS = 3;
-const NEW_BOOST = 3;
+const NEW_BOOST = 1.5;
+/** How much one rating counts toward Trending, by how much the cook liked it. */
+const TASTE_WEIGHT = { loved: 2, fine: 1, not_for_me: 0.25 } as const;
 const DAY = 24 * 60 * 60 * 1000;
 const page = async (ctx: ApiContext, ids: string[]) => json({ items: await summaries(ctx, ids), nextCursor: null });
 
@@ -21,21 +24,25 @@ async function unrated(ctx: ApiContext, userId: string): Promise<Set<string>> {
 export const discoverHandlers = (ctx: ApiContext) => ({
   /**
    * Trending (PLAN.md 5.3.2), built to work while the catalog is small:
-   * - each rating in the last 30 days adds 1, halving every 7 days;
+   * - each rating in the last 30 days adds 2 if loved, 1 if fine, 0.25 if
+   *   not for me, halving every 7 days, so well-liked recipes rank higher;
    * - each save to Want to cook or a custom list adds 0.5, same decay;
-   * - a recipe published in the last 14 days gets a newness boost of 3,
-   *   halving every 3 days, so new imports show up before anyone rates them;
-   * - if that still gives fewer than 20, the newest recipes fill the rest.
+   * - a recipe published in the last 14 days gets a newness boost of 1.5,
+   *   halving every 3 days, so new imports show up before anyone rates them
+   *   but don't outrank a recipe someone loved;
+   * - if that still gives fewer than 20, the newest recipes fill the rest;
+   * - seeded placeholder recipes (example.test) always come after real ones.
    */
   trending: () =>
     handle(async () => {
-      const decay = (col: unknown, halfLifeDays: number) =>
-        sql<number>`sum(power(0.5, extract(epoch from (now() - ${col})) / (86400.0 * ${halfLifeDays})))::float8`;
+      const decay = (col: unknown, halfLifeDays: number, weight = sql`1`) =>
+        sql<number>`sum(${weight} * power(0.5, extract(epoch from (now() - ${col})) / (86400.0 * ${halfLifeDays})))::float8`;
+      const tasteWeight = sql`(case ${t.userRatings.tasteBucket} when 'loved' then ${TASTE_WEIGHT.loved}::float8 when 'fine' then ${TASTE_WEIGHT.fine}::float8 else ${TASTE_WEIGHT.not_for_me}::float8 end)`;
       const since = new Date(Date.now() - 30 * DAY);
       const published = eq(t.recipes.status, "published");
       const [ratings, saves, fresh] = await Promise.all([
         ctx.db
-          .select({ id: t.userRatings.recipeId, w: decay(t.userRatings.completedAt, HALF_LIFE_DAYS) })
+          .select({ id: t.userRatings.recipeId, w: decay(t.userRatings.completedAt, HALF_LIFE_DAYS, tasteWeight) })
           .from(t.userRatings)
           .innerJoin(t.recipes, and(eq(t.recipes.id, t.userRatings.recipeId), published))
           .where(gte(t.userRatings.completedAt, since))
@@ -60,15 +67,30 @@ export const discoverHandlers = (ctx: ApiContext) => ({
       add(ratings, 1);
       add(saves, 0.5);
       add(fresh, NEW_BOOST);
-      const ids = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, 20);
+      const placeholders = new Set(
+        (
+          await ctx.db
+            .select({ id: t.recipes.id })
+            .from(t.recipes)
+            .leftJoin(t.users, eq(t.users.id, t.recipes.authorId))
+            .where(or(eq(t.recipes.sourceSite, PLACEHOLDER_DOMAIN), like(t.users.email, `%@${PLACEHOLDER_DOMAIN}`)))
+        ).map((r) => r.id),
+      );
+      const real = (id: string) => !placeholders.has(id);
+      const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      const ids = ranked.filter(real).slice(0, 20);
       if (ids.length < 20) {
-        const newest = await ctx.db
-          .select({ id: t.recipes.id })
-          .from(t.recipes)
-          .where(published)
-          .orderBy(desc(t.recipes.createdAt))
-          .limit(40);
-        for (const n of newest) if (ids.length < 20 && !ids.includes(n.id)) ids.push(n.id);
+        const newest = (
+          await ctx.db
+            .select({ id: t.recipes.id })
+            .from(t.recipes)
+            .where(published)
+            .orderBy(desc(t.recipes.createdAt))
+            .limit(200)
+        ).map((n) => n.id);
+        // Real recipes first, then placeholders, each by score then newness.
+        for (const id of [...newest.filter(real), ...ranked.filter((x) => !real(x)), ...newest])
+          if (ids.length < 20 && !ids.includes(id)) ids.push(id);
       }
       return page(ctx, ids);
     }),
