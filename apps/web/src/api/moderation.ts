@@ -2,7 +2,8 @@ import { reverseDeltas } from "@letmecook/core";
 import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { drizzleRatingRepo } from "../db/ratingRepo.js";
-import { recomputeRecipeScores } from "../db/ratingRepo.js";
+import { dropFromRankings, recomputeRecipeScores } from "../db/ratingRepo.js";
+import { enqueueOrRun } from "../server/jobs.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
@@ -55,7 +56,18 @@ export async function removeRecipe(ctx: ApiContext, recipeId: string): Promise<{
     () => true,
   ).map((d) => ({ ...d, reason: "rating_withdrawn" as const }));
   if (deltas.length) await drizzleRatingRepo(ctx.db).appendLedger(deltas);
+  // Take the recipe out of every rater's Taste and Ease lists so it stops holding a slot and
+  // the recipes around it are spaced as if it was never there. Its rating rows stay (hidden)
+  // for the audit trail; the cook simply sees one fewer recipe in their rankings.
+  const raters = await ctx.db.selectDistinct({ userId: t.userRankings.userId }).from(t.userRankings).where(eq(t.userRankings.recipeId, recipeId));
+  const affected = new Set<string>();
+  for (const { userId } of raters) {
+    await ctx.db.transaction(async (tx) => {
+      for (const id of await dropFromRankings(tx as never, userId, recipeId)) affected.add(id);
+    });
+  }
   await recomputeRecipeScores(ctx.db, recipeId);
+  for (const id of affected) if (id !== recipeId) await enqueueOrRun(ctx.db, "recompute_recipe_scores", id);
   return { reversed: deltas.length };
 }
 

@@ -82,13 +82,13 @@ Fixed on `feat/four-section-nav`, each with a test:
 - **Edit recipe** shows only to the author or importer (P1 item 2 above).
 - **Sign-in returns you to where you were** (P1 item 3 above), for Google, email links and expired sessions. Only same-site paths are accepted.
 
-Still open (not changed in this pass):
+Fixed 2026-12-18 overnight (branch `feat/overnight-hardening`, tests in `apps/web/test/open-issues.test.ts`):
 
-- **Search scans the newest 500 recipes** and ranks them in memory. Fine now; past a few hundred recipes it needs SQL-side sorting on `recipe_scores` and real cursors.
-- **Taste match on a profile** is shown even when that cook's ratings are private. It reveals only a percentage, but a strict reading of "Only me" would hide it.
-- **Removed recipes stay in raters' ranked lists** (hidden from view). They still occupy a slot, so neighbours' scores are spaced as if they were there. Removing them from lists on takedown would rescore cleanly but changes people's lists without asking.
-- **Want to cook accepts recipes you've already rated** through the API. The UI no longer offers it.
-- **Feed rank text** ("ranked X #3 in Taste") uses today's rank, not the rank at the time.
+- **Search no longer stops at the newest 500.** Newest-first pages straight from SQL. Ranked goals (Tasty/Easy/Cheap) sort every match on score numbers only and build cards for just the page shown, up to 5,000 matches per search (`MAX_RANKED` in `apps/web/src/api/recipes.ts`). Past that, move the sort into SQL on `recipe_scores`.
+- **Taste match follows ratings privacy.** A followers-only cook shows it only to followers; "Only me" hides it from everyone.
+- **Taken-down recipes leave raters' rankings.** They stop holding a slot, the recipes around them are re-spaced and rescored. The rating rows stay (hidden) for the audit trail.
+- **Want to cook refuses recipes you've already rated** (409 `already_cooked`).
+- **Feed rank text** uses the rank when the cook rated it (new `user_ratings.taste_rank`, migration 0010 backfills older ratings with today's rank).
 
 ## Data and algorithm notes
 

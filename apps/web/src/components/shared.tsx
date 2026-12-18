@@ -169,7 +169,7 @@ export function Load<S extends z.ZodTypeAny>({
   if (result.error)
     return hideForbidden &&
       result.error instanceof Failure &&
-      ["forbidden", "unauthorized"].includes(result.error.code) ? null : (
+      ["forbidden", "unauthorized", "private"].includes(result.error.code) ? null : (
       <>
         <Banner error={result.error} />
         <button onClick={refresh}>Retry</button>

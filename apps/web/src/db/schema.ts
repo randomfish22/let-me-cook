@@ -161,6 +161,8 @@ export const userRatings = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     recipeId: uuid("recipe_id").notNull().references(() => recipes.id, { onDelete: "cascade" }),
     tasteBucket: bucket("taste_bucket").notNull(),
+    /** Where the cook put it in Taste when they last rated it (0 = top). The feed shows this, not today's rank. */
+    tasteRank: integer("taste_rank"),
     completedAt: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("user_ratings_user_recipe_idx").on(t.userId, t.recipeId)],

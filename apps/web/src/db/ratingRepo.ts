@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, sql } from "drizzle-orm";
 import {
   averageScore,
+  removeRecipe as removeFromList,
   scoreList,
   type Bucket,
   type DailyUsage,
@@ -79,6 +80,7 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
           .where(and(eq(t.userRatings.userId, row.userId), eq(t.userRatings.recipeId, row.recipeId)));
 
         const affected = new Set<string>([row.recipeId]);
+        let tasteRank: number | null = null;
         for (const dim of ["taste", "ease"] as RankedDimension[]) {
           const list = row.lists[dim];
           if (!list) continue;
@@ -87,6 +89,10 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
             .from(t.userRankings)
             .where(and(eq(t.userRankings.userId, row.userId), eq(t.userRankings.dimension, dim)));
           const scored = scoreList(dim, list);
+          if (dim === "taste") {
+            const mine = scored.find((e) => e.recipeId === row.recipeId);
+            if (mine) tasteRank = scored.filter((e) => e.rank < mine.rank).length;
+          }
           // The session holds a copy of the list from when it started. If another rating or a
           // withdrawal changed the list since, writing this copy would silently drop or
           // resurrect recipes, so refuse and let the cook start again.
@@ -116,12 +122,17 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
         let ratingId: string;
         if (existing) {
           ratingId = existing.id;
-          if (row.tasteBucket) await tx.update(t.userRatings).set({ tasteBucket: row.tasteBucket }).where(eq(t.userRatings.id, existing.id));
+          if (row.tasteBucket || tasteRank !== null) {
+            await tx
+              .update(t.userRatings)
+              .set({ ...(row.tasteBucket ? { tasteBucket: row.tasteBucket } : {}), ...(tasteRank !== null ? { tasteRank } : {}) })
+              .where(eq(t.userRatings.id, existing.id));
+          }
         } else {
           if (!row.tasteBucket) throw new Error("A new rating needs a taste bucket");
           const [ins] = await tx
             .insert(t.userRatings)
-            .values({ userId: row.userId, recipeId: row.recipeId, tasteBucket: row.tasteBucket })
+            .values({ userId: row.userId, recipeId: row.recipeId, tasteBucket: row.tasteBucket, tasteRank })
             .returning({ id: t.userRatings.id });
           ratingId = ins!.id;
         }
@@ -172,6 +183,31 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
       await enqueueOrRun(db, "recompute_recipe_scores", recipeId);
     },
   };
+}
+
+/**
+ * Take a recipe out of one cook's Taste and Ease lists and re-space what's left.
+ * Returns every recipe whose score from this cook changed (including the removed one),
+ * so callers can refresh community scores. Run inside a transaction.
+ */
+export async function dropFromRankings(tx: Db, userId: string, recipeId: string): Promise<Set<string>> {
+  const affected = new Set<string>([recipeId]);
+  for (const dim of ["taste", "ease"] as RankedDimension[]) {
+    const list = await drizzleRatingRepo(tx).loadList(userId, dim);
+    const old = new Map(
+      (await tx.select({ id: t.userRankings.recipeId, score: t.userRankings.score }).from(t.userRankings)
+        .where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.dimension, dim)))).map((r) => [r.id, r.score]),
+    );
+    if (!old.has(recipeId)) continue;
+    const next = removeFromList(list, recipeId);
+    await tx.delete(t.userRankings).where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.dimension, dim)));
+    const scored = scoreList(dim, next);
+    for (const e of scored) if (old.get(e.recipeId) !== e.score) affected.add(e.recipeId);
+    if (scored.length) {
+      await tx.insert(t.userRankings).values(scored.map((e) => ({ userId, recipeId: e.recipeId, dimension: dim, bucket: e.bucket, position: String(e.rank), score: e.score })));
+    }
+  }
+  return affected;
 }
 
 /**

@@ -73,7 +73,7 @@ export default function Profile() {
             </section>
             {t.notice}
             {u.viewer && (
-              <Load path={path + "/taste-match"} schema={match}>
+              <Load path={path + "/taste-match"} schema={match} hideForbidden>
                 {(m) => (
                   <p>
                     {m.percent === null

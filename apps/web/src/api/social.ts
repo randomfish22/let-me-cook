@@ -31,6 +31,14 @@ async function scoreMap(ctx: ApiContext, userId: string): Promise<Map<string, nu
   return new Map(rows.map((r) => [r.id, r.score]));
 }
 
+/** Whether the viewer may see this cook's ratings, per their "Who can see what you've cooked" setting. */
+async function canSeeRatings(ctx: ApiContext, viewerId: string | null, u: { id: string; listPrivacy: string }): Promise<boolean> {
+  if (viewerId === u.id || u.listPrivacy === "public") return true;
+  if (u.listPrivacy === "private" || !viewerId) return false;
+  const [f] = await ctx.db.select({ id: t.follows.id }).from(t.follows).where(and(eq(t.follows.followerId, viewerId), eq(t.follows.followeeId, u.id)));
+  return !!f;
+}
+
 export const socialHandlers = (ctx: ApiContext) => ({
   profile: (req: Request, handleName: string) =>
     handle(async () => {
@@ -49,7 +57,9 @@ export const socialHandlers = (ctx: ApiContext) => ({
       let viewer = null;
       if (viewerId && viewerId !== u.id) {
         const [f] = await ctx.db.select({ id: t.follows.id }).from(t.follows).where(and(eq(t.follows.followerId, viewerId), eq(t.follows.followeeId, u.id)));
-        viewer = { follows: !!f, tasteMatch: tasteMatch(await scoreMap(ctx, viewerId), await scoreMap(ctx, u.id)).percent };
+        // Taste match is computed from the cook's ratings, so it follows their ratings privacy.
+        const visible = await canSeeRatings(ctx, viewerId, u);
+        viewer = { follows: !!f, tasteMatch: visible ? tasteMatch(await scoreMap(ctx, viewerId), await scoreMap(ctx, u.id)).percent : null };
       }
       return json({
         id: u.id, handle: u.handle, displayName: u.displayName, bio: u.bio, avatarUrl: u.avatarUrl,
@@ -75,12 +85,8 @@ export const socialHandlers = (ctx: ApiContext) => ({
       const cuisine = url.searchParams.get("cuisine");
       if (dimension !== "taste" && dimension !== "ease") throw new HttpError(400, "invalid_request", "dimension must be taste or ease");
       const viewerId = await ctx.getUserId(req);
-      if (u.listPrivacy === "private" && viewerId !== u.id) throw new HttpError(403, "private", "This list is private");
-      if (u.listPrivacy === "followers" && viewerId !== u.id) {
-        const [f] = viewerId
-          ? await ctx.db.select({ id: t.follows.id }).from(t.follows).where(and(eq(t.follows.followerId, viewerId), eq(t.follows.followeeId, u.id)))
-          : [];
-        if (!f) throw new HttpError(403, "private", "Only followers can see this list");
+      if (!(await canSeeRatings(ctx, viewerId, u))) {
+        throw new HttpError(403, "private", u.listPrivacy === "private" ? "This list is private" : "Only followers can see this list");
       }
       // A cuisine view is the overall ranking filtered by cuisine; users never re-rank per cuisine.
       const conds = [eq(t.userRankings.userId, u.id), eq(t.userRankings.dimension, dimension)];
@@ -156,6 +162,9 @@ export const socialHandlers = (ctx: ApiContext) => ({
     handle(async () => {
       const me = await requireUser(ctx, req);
       const targetId = await resolveUserId(ctx, ref);
+      const [target] = await ctx.db.select({ id: t.users.id, listPrivacy: t.users.listPrivacy }).from(t.users).where(eq(t.users.id, targetId));
+      if (!target) throw new HttpError(404, "not_found", "User not found");
+      if (!(await canSeeRatings(ctx, me, target))) throw new HttpError(403, "private", "This cook's ratings are private");
       const m = tasteMatch(await scoreMap(ctx, me), await scoreMap(ctx, targetId));
       return json({ overlap: m.overlap, percent: m.percent });
     }),
@@ -187,7 +196,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
       const rows = await ctx.db
         .select({
           id: t.userRatings.id, at: t.userRatings.completedAt, handle: t.users.handle, displayName: t.users.displayName,
-          recipeId: t.recipes.id, title: t.recipes.title, rank: sql<number>`(select count(*)::int from ${t.userRankings} r where r.user_id = ${t.userRatings.userId} and r.dimension = 'taste' and r.position < (select position from ${t.userRankings} where user_id = ${t.userRatings.userId} and recipe_id = ${t.userRatings.recipeId} and dimension = 'taste'))`,
+          recipeId: t.recipes.id, title: t.recipes.title, savedRank: t.userRatings.tasteRank, rank: sql<number>`(select count(*)::int from ${t.userRankings} r where r.user_id = ${t.userRatings.userId} and r.dimension = 'taste' and r.position < (select position from ${t.userRankings} where user_id = ${t.userRatings.userId} and recipe_id = ${t.userRatings.recipeId} and dimension = 'taste'))`,
         })
         .from(t.userRatings)
         .innerJoin(t.users, eq(t.users.id, t.userRatings.userId))
@@ -200,7 +209,8 @@ export const socialHandlers = (ctx: ApiContext) => ({
           id: r.id, kind: "ranked" as const, at: r.at.toISOString(),
           user: { handle: r.handle, displayName: r.displayName },
           recipe: { id: r.recipeId, title: r.title },
-          text: `${r.displayName} ranked ${r.title} #${r.rank + 1} in Taste`,
+          // The rank when they rated it; a later rating elsewhere doesn't rewrite history.
+          text: `${r.displayName} ranked ${r.title} #${(r.savedRank ?? r.rank) + 1} in Taste`,
         })),
         nextCursor: null,
       });

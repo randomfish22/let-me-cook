@@ -52,6 +52,10 @@ export const listHandlers = (ctx: ApiContext) => ({
       const { recipeId } = await body(req, ItemBody);
       const [r] = await ctx.db.select({ id: t.recipes.id, status: t.recipes.status }).from(t.recipes).where(eq(t.recipes.id, recipeId));
       if (!r || r.status === "removed") throw new HttpError(404, "not_found", "Recipe not found");
+      if (list.kind === "want_to_cook") {
+        const [rated] = await ctx.db.select({ id: t.userRatings.id }).from(t.userRatings).where(and(eq(t.userRatings.userId, userId), eq(t.userRatings.recipeId, recipeId)));
+        if (rated) throw new HttpError(409, "already_cooked", "You've already cooked and rated this one");
+      }
       await ctx.db.insert(t.listItems).values({ listId, recipeId }).onConflictDoNothing();
       return json({ ok: true }, 201);
     }),
