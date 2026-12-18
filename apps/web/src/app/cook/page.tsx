@@ -20,7 +20,7 @@ export default function Cook() {
     history.replaceState(null, "", "/cook?mode=" + m);
   }
   return (
-    <main className="editor">
+    <main className="editor illustrated cook">
       <div className="meta">Let Me Cook • Cook</div>
       <h1>Got something in mind?</h1>
       <p>

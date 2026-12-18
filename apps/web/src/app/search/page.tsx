@@ -60,7 +60,7 @@ export default function Search() {
       setMode("cooks");
   }, []);
   return (
-    <main>
+    <main className="illustrated search">
       <h1>Search</h1>
       <div className="tabs" role="tablist">
         {(["recipes", "cooks"] as const).map((m) => (

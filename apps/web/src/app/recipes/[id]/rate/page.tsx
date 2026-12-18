@@ -102,6 +102,7 @@ function Wizard({
             {p.options.map((o) => (
               <button
                 key={o.value}
+                data-bucket={o.value}
                 onClick={() => answer({ type: "bucket", bucket: o.value })}
               >
                 {o.label}

@@ -89,7 +89,7 @@ export default function Profile() {
   const lists = useData("/lists", Page(ListSummary));
 
   return (
-    <main>
+    <main className="illustrated profile">
       <Identity me={me.data} loading={me.loading} />
       <div className="tabs" role="tablist">
         {(Object.keys(tabs) as Tab[]).map((t) => (
