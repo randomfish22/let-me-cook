@@ -260,7 +260,7 @@ function CookedHistory({
       )}
       <div className="grid">
         {rows.map((r) => (
-          <Card key={r.id} r={r} want={false}>
+          <Card key={r.id} r={r} want={false} showMine={!mine.has(r.id)}>
             <MyRating m={mine.get(r.id)} />
           </Card>
         ))}
@@ -360,7 +360,7 @@ function Lists({
           )}
           <div className="grid">
             {items.data?.items.map((r) => (
-              <Card key={r.id} r={r} want={false}>
+              <Card key={r.id} r={r} want={false} showMine={!mine.has(r.id)}>
                 {mine.has(r.id) ? (
                   // Rated means cooked: show your ratings to compare, no
                   // Rate it or Remove.

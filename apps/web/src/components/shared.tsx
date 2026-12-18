@@ -185,14 +185,15 @@ export function Attribution({ r }: { r: RecipeSummary }) {
     </small>
   );
 }
-export function Scores({ r }: { r: RecipeSummary }) {
+/** `showMine` off hides the "You 7.2" chips, for cards that show your ratings separately. */
+export function Scores({ r, showMine = true }: { r: RecipeSummary; showMine?: boolean }) {
   return (
     <div className="scores">
       {r.overall != null && <strong>Overall {r.overall.toFixed(1)}</strong>}
       {(["taste", "ease"] as const).map((k) => (
         <span key={k} title={r[k].label}>
           {k} <b>{r[k].score?.toFixed(1) ?? r[k].label}</b>
-          {r[k].mine != null && <small> · you {r[k].mine!.toFixed(1)}</small>}
+          {showMine && r[k].mine != null && <small> · you {r[k].mine!.toFixed(1)}</small>}
         </span>
       ))}
       <span>
@@ -211,9 +212,12 @@ export function Card({
   r,
   children,
   want = true,
+  showMine = true,
 }: {
   r: RecipeSummary;
   children?: ReactNode;
+  /** False when the card's children already show the viewer's ratings. */
+  showMine?: boolean;
   /** Show the one-tap Want to cook button (signed in only). */
   want?: boolean;
 }) {
@@ -238,7 +242,7 @@ export function Card({
         <a href={"/recipes/" + r.id}>{r.title}</a>
       </h3>
       <Attribution r={r} />
-      <Scores r={r} />
+      <Scores r={r} showMine={showMine} />
       {want && <WantButton recipeId={r.id} cooked={r.taste.mine != null} />}
       {children}
     </article>

@@ -925,3 +925,8 @@ form button.submit {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* Breathing room between the score pills and Want to cook / Cooked on cards. */
+article > .scores + .want {
+  margin-top: 12px;
+  align-self: flex-start;
+}
