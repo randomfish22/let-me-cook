@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, sql } from "drizzle-orm";
 import {
-  bayesianScore,
+  averageScore,
   scoreList,
   type Bucket,
   type DailyUsage,
@@ -176,7 +176,7 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
 
 /**
  * Recompute recipe_scores for one recipe from the raters' own scores.
- * Taste/Ease use the Bayesian aggregate; cost stores the average price level (1-5).
+ * Taste/Ease store the plain average of the cooks' scores; cost stores the average price level (1-5).
  */
 export async function recomputeRecipeScores(db: Db, recipeId: string): Promise<void> {
   for (const dim of ["taste", "ease"] as const) {
@@ -184,10 +184,8 @@ export async function recomputeRecipeScores(db: Db, recipeId: string): Promise<v
       .select({ score: t.userRankings.score })
       .from(t.userRankings)
       .where(and(eq(t.userRankings.recipeId, recipeId), eq(t.userRankings.dimension, dim)));
-    const [mean] = await db.select({ m: sql<number | null>`avg(${t.userRankings.score})::float8` }).from(t.userRankings).where(eq(t.userRankings.dimension, dim));
     const scores = rows.map((r) => r.score);
-    const agg = bayesianScore(scores, mean?.m ?? 5);
-    await upsertScore(db, recipeId, dim, agg.score, scores.reduce((a, b) => a + b, 0), scores.length);
+    await upsertScore(db, recipeId, dim, averageScore(scores) ?? 0, scores.reduce((a, b) => a + b, 0), scores.length);
   }
   const votes = await db.select({ level: t.userCostVotes.priceLevel }).from(t.userCostVotes).where(eq(t.userCostVotes.recipeId, recipeId));
   const sum = votes.reduce((a, v) => a + v.level, 0);

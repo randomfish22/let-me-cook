@@ -13,9 +13,8 @@ import { rateLimit } from "./rateLimit.js";
 interface ScoreRow { dimension: "taste" | "ease" | "cost"; score: number; ratingCount: number }
 
 /**
- * A recipe shows its community score from its first rating. The stored score is already
- * Bayesian-shrunk toward the site average, so one rating can't push a recipe to the top;
- * hiding it as well made rated recipes look unrated and dropped them from Search.
+ * A recipe shows its community score (the plain average of every cook's score) from its
+ * first rating. Hiding it made rated recipes look unrated and dropped them from Search.
  */
 export const display = (s: ScoreRow | undefined, mine: number | null = null) => {
   const count = s?.ratingCount ?? 0;

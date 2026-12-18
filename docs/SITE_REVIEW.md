@@ -69,9 +69,9 @@ Old addresses (/recipes, /import, /recipes/new, /lists, /me/progress) now redire
 
 Fixed on `feat/four-section-nav`, each with a test:
 
-- **Taste/Ease showed "New" on rated recipes.** Scores were hidden until 3 people rated. They now show from the first rating. The stored score is Bayesian-shrunk (5 virtual ratings at the site average), so one rating can't jump a recipe to the top. Cards and the recipe page also show your own score ("you 10.0"), and cards show Cooked instead of Want to cook once you've rated.
+- **Taste/Ease showed "New" on rated recipes.** Scores were hidden until 3 people rated. They now show from the first rating. Billy chose a plain average (no pull toward the site average), so one cook's 10 shows 10; every card and recipe page shows the total number of ratings beside the scores. Cards and the recipe page also show your own score ("you 10.0"), and cards show Cooked instead of Want to cook once you've rated.
 - **Rated recipes missing from Search by Tasty/Easy.** Same cause: a hidden score couldn't be ranked, so the recipe was dropped. Recipes with no ratings now come after the scored ones instead of vanishing. Ties go to the recipe with more ratings.
-- **Stale community scores.** Rating a new recipe re-spaces your whole list (e.g. a new #1 pushes the old #1 down), but only the new recipe was rescored. Every recipe whose score moved is now rescored, on rating and on withdrawing. Run `pnpm db:rescore` in apps/web once to fix existing data.
+- **Stale community scores.** Rating a new recipe re-spaces your whole list (e.g. a new #1 pushes the old #1 down), but only the new recipe was rescored. Every recipe whose score moved is now rescored, on rating and on withdrawing. Migration 0009 refreshes existing scores automatically (`pnpm db:rescore` in apps/web does the same by hand).
 - **Two tabs could lose a rating.** A rating started before another one finished saved its old copy of your list, dropping the other recipe from your rankings. It now asks you to start again.
 - **Privacy.** Cooks with "Only me" ratings showed up in their followers' feed and Friends' picks. Now they don't.
 - **Removed recipes** still appeared in lists, profile rankings, the feed and For you. Now they don't. A second takedown of the same recipe no longer reverses its points twice, and takedowns also reverse rating-change adjustments.

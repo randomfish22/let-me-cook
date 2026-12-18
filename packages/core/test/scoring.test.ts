@@ -82,3 +82,12 @@ describe("blend", () => {
     expect(out.map((x) => x.item.id)).toEqual(["b", "a"]);
   });
 });
+
+import { averageScore } from "../src/scoring/aggregate.js";
+describe("averageScore", () => {
+  it("is the plain average, so one 10 shows 10", () => {
+    expect(averageScore([10])).toBe(10);
+    expect(averageScore([10, 7, 8])).toBe(8.3);
+    expect(averageScore([])).toBeNull();
+  });
+});

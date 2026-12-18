@@ -198,6 +198,11 @@ export function Scores({ r }: { r: RecipeSummary }) {
       <span>
         Cost <b>{r.cost ?? "—"}</b>
       </span>
+      <span className="rating-count">
+        {r.taste.ratingCount
+          ? `${r.taste.ratingCount} ${r.taste.ratingCount === 1 ? "rating" : "ratings"}`
+          : "No ratings yet"}
+      </span>
     </div>
   );
 }

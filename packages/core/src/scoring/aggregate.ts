@@ -35,6 +35,15 @@ export function bayesianScore(
   return { score: round1(score), ratingCount: n, visible: n >= config.minRatingsToShow };
 }
 
+/**
+ * Plain average, one decimal. Billy chose this on 2026-12-18 over Bayesian
+ * shrinkage: a recipe one cook rated 10 shows 10. Null with no ratings.
+ */
+export function averageScore(scores: readonly number[]): number | null {
+  if (!scores.length) return null;
+  return round1(scores.reduce((a, b) => a + b, 0) / scores.length);
+}
+
 /** Running totals let the job update a recipe incrementally without rereading every rating. */
 export interface RunningTotal {
   sum: number;

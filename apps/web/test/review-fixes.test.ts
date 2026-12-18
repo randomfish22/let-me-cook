@@ -53,6 +53,8 @@ describe("scores with few ratings", () => {
     expect(asCook.taste.score).not.toBeNull();
     expect(asCook.taste.label).toBe("1 rating");
     expect(asCook.taste.mine).toBe(10);
+    // Plain average: one cook's 10 shows as 10.
+    expect(asCook.taste.score).toBe(10);
     expect(asCook.ease.mine).toBe(10);
 
     const anon = RecipeDetail.parse(await (await recipeHandlers(ctx).detail(get("/r"), r.id)).json());

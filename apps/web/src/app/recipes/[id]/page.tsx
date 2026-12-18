@@ -65,10 +65,6 @@ export default function Recipe() {
             )}
             <p>{r.description}</p>
             <Scores r={r} />
-            <p>
-              {r.taste.ratingCount}{" "}
-              {r.taste.ratingCount === 1 ? "rating" : "ratings"}
-            </p>
             {r.myRating && (
               <p>
                 Your rating · Taste {r.myRating.taste.toFixed(1)} · Ease{" "}

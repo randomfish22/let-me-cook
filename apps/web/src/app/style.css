@@ -907,3 +907,10 @@ form button.submit {
   display: block;
   margin-top: 20px;
 }
+/* Total ratings beside the score pills: plain text, not a pill. */
+.scores span.rating-count {
+  background: none;
+  color: #5b6b60;
+  padding: 6px 2px;
+  text-transform: none;
+}
