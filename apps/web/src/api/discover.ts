@@ -13,7 +13,8 @@ const NEW_BOOST = 1.5;
 /** How much one rating counts toward Trending, by how much the cook liked it. */
 const TASTE_WEIGHT = { loved: 2, fine: 1, not_for_me: 0.25 } as const;
 const DAY = 24 * 60 * 60 * 1000;
-const page = async (ctx: ApiContext, ids: string[]) => json({ items: await summaries(ctx, ids), nextCursor: null });
+const page = async (ctx: ApiContext, ids: string[], viewerId: string | null = null) =>
+  json({ items: await summaries(ctx, ids, viewerId), nextCursor: null });
 
 /** Recipes the viewer has not rated yet. */
 async function unrated(ctx: ApiContext, userId: string): Promise<Set<string>> {
@@ -33,7 +34,7 @@ export const discoverHandlers = (ctx: ApiContext) => ({
    * - if that still gives fewer than 20, the newest recipes fill the rest;
    * - seeded placeholder recipes (example.test) always come after real ones.
    */
-  trending: () =>
+  trending: (req?: Request) =>
     handle(async () => {
       const decay = (col: unknown, halfLifeDays: number, weight = sql`1`) =>
         sql<number>`sum(${weight} * power(0.5, extract(epoch from (now() - ${col})) / (86400.0 * ${halfLifeDays})))::float8`;
@@ -92,14 +93,21 @@ export const discoverHandlers = (ctx: ApiContext) => ({
         for (const id of [...newest.filter(real), ...ranked.filter((x) => !real(x)), ...newest])
           if (ids.length < 20 && !ids.includes(id)) ids.push(id);
       }
-      return page(ctx, ids);
+      return page(ctx, ids, req ? await ctx.getUserId(req) : null);
     }),
 
   /** Top-ranked by people you follow (PLAN.md 5.3.3). */
   friends: (req: Request) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
-      const followed = (await ctx.db.select({ id: t.follows.followeeId }).from(t.follows).where(eq(t.follows.followerId, me))).map((f) => f.id);
+      // Cooks who keep their ratings private stay out, even for their followers.
+      const followed = (
+        await ctx.db
+          .select({ id: t.follows.followeeId })
+          .from(t.follows)
+          .innerJoin(t.users, eq(t.users.id, t.follows.followeeId))
+          .where(and(eq(t.follows.followerId, me), ne(t.users.listPrivacy, "private")))
+      ).map((f) => f.id);
       if (!followed.length) return page(ctx, []);
       const rows = await ctx.db
         .select({ id: t.userRankings.recipeId, avg: sql<number>`avg(${t.userRankings.score})::float8`, n: sql<number>`count(*)::int` })
@@ -109,7 +117,7 @@ export const discoverHandlers = (ctx: ApiContext) => ({
         .orderBy(desc(sql`2`), desc(sql`3`))
         .limit(40);
       const mine = await unrated(ctx, me);
-      return page(ctx, rows.map((r) => r.id).filter((id) => !mine.has(id)).slice(0, 20));
+      return page(ctx, rows.map((r) => r.id).filter((id) => !mine.has(id)).slice(0, 20), me);
     }),
 
   /**
@@ -155,16 +163,17 @@ export const discoverHandlers = (ctx: ApiContext) => ({
         const fallback = await ctx.db
           .select({ id: t.recipeScores.recipeId })
           .from(t.recipeScores)
-          .where(and(eq(t.recipeScores.dimension, "taste"), gte(t.recipeScores.ratingCount, 3)))
+          .innerJoin(t.recipes, and(eq(t.recipes.id, t.recipeScores.recipeId), eq(t.recipes.status, "published")))
+          .where(and(eq(t.recipeScores.dimension, "taste"), gte(t.recipeScores.ratingCount, 1)))
           .orderBy(desc(t.recipeScores.score))
           .limit(40);
         for (const f of fallback) if (!mine.has(f.id) && !ids.includes(f.id) && ids.length < 20) ids.push(f.id);
       }
-      return page(ctx, ids);
+      return page(ctx, ids, me);
     }),
 
   /** Recipes with overlapping ingredients (PLAN.md 4.3 soft suggestion, 5.3). */
-  similar: (_req: Request, recipeId: string) =>
+  similar: (req: Request, recipeId: string) =>
     handle(async () => {
       const [base] = await ctx.db.select().from(t.recipes).where(eq(t.recipes.id, recipeId));
       if (!base) throw new HttpError(404, "not_found", "Recipe not found");
@@ -178,6 +187,6 @@ export const discoverHandlers = (ctx: ApiContext) => ({
         .filter((o) => o.sim > 0.2)
         .sort((a, b) => b.sim - a.sim)
         .slice(0, 10);
-      return page(ctx, ranked.map((r) => r.id));
+      return page(ctx, ranked.map((r) => r.id), await ctx.getUserId(req));
     }),
 });

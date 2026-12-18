@@ -9,7 +9,7 @@ import {
   type RankedList,
   type RecipeInfo,
   type TasteBucket,
-  type rating,
+  rating,
 } from "@letmecook/core";
 import type { RatingRepo, RatingResultRow } from "../services/ratings.js";
 import * as t from "./schema.js";
@@ -78,10 +78,26 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
           .from(t.userRatings)
           .where(and(eq(t.userRatings.userId, row.userId), eq(t.userRatings.recipeId, row.recipeId)));
 
+        const affected = new Set<string>([row.recipeId]);
         for (const dim of ["taste", "ease"] as RankedDimension[]) {
           const list = row.lists[dim];
           if (!list) continue;
+          const before = await tx
+            .select({ recipeId: t.userRankings.recipeId, score: t.userRankings.score })
+            .from(t.userRankings)
+            .where(and(eq(t.userRankings.userId, row.userId), eq(t.userRankings.dimension, dim)));
           const scored = scoreList(dim, list);
+          // The session holds a copy of the list from when it started. If another rating or a
+          // withdrawal changed the list since, writing this copy would silently drop or
+          // resurrect recipes, so refuse and let the cook start again.
+          const was = new Set(before.map((b) => b.recipeId).filter((id) => id !== row.recipeId));
+          const now = new Set(scored.map((e) => e.recipeId).filter((id) => id !== row.recipeId));
+          if (was.size !== now.size || [...was].some((id) => !now.has(id))) {
+            throw new rating.RatingError("Your rankings changed in another tab. Start this rating again.");
+          }
+          // Every recipe whose slot moved gets a new score from this cook, so its community score changes too.
+          const old = new Map(before.map((b) => [b.recipeId, b.score]));
+          for (const e of scored) if (old.get(e.recipeId) !== e.score) affected.add(e.recipeId);
           await tx.delete(t.userRankings).where(and(eq(t.userRankings.userId, row.userId), eq(t.userRankings.dimension, dim)));
           if (scored.length) {
             await tx.insert(t.userRankings).values(
@@ -114,6 +130,7 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
           ratingId,
           previousTasteBucket: (existing?.tasteBucket as TasteBucket | undefined) ?? null,
           firstCompletion: !existing,
+          affected: [...affected],
         };
       });
     },

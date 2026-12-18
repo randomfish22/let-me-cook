@@ -2,6 +2,7 @@ import { onRatingWithdrawn, removeRecipe as removeFromList, scoreList, type Ledg
 import { and, eq } from "drizzle-orm";
 import { drizzleRatingRepo, recomputeRecipeScores } from "../db/ratingRepo.js";
 import { unmarkCooked } from "../db/builtInLists.js";
+import { enqueueOrRun } from "../server/jobs.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, handle, json } from "./http.js";
@@ -20,12 +21,19 @@ export const withdrawHandlers = (ctx: ApiContext) => ({
       if (!rating) throw new HttpError(404, "not_found", "You haven't rated this recipe");
       const info = await repo.recipeInfo(recipeId);
 
+      // Removing a recipe re-spaces the rest of the cook's list, so those recipes need new community scores too.
+      const affected = new Set<string>([recipeId]);
       await ctx.db.transaction(async (tx) => {
         for (const dim of ["taste", "ease"] as RankedDimension[]) {
           const list = await drizzleRatingRepo(tx as never).loadList(userId, dim);
+          const old = new Map(
+            (await tx.select({ id: t.userRankings.recipeId, score: t.userRankings.score }).from(t.userRankings)
+              .where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.dimension, dim)))).map((r) => [r.id, r.score]),
+          );
           const next = removeFromList(list, recipeId);
           await tx.delete(t.userRankings).where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.dimension, dim)));
           const scored = scoreList(dim, next);
+          for (const e of scored) if (old.get(e.recipeId) !== e.score) affected.add(e.recipeId);
           if (scored.length) {
             await tx.insert(t.userRankings).values(scored.map((e) => ({ userId, recipeId: e.recipeId, dimension: dim, bucket: e.bucket, position: String(e.rank), score: e.score })));
           }
@@ -47,6 +55,7 @@ export const withdrawHandlers = (ctx: ApiContext) => ({
       if (own) deltas.push({ userId, delta: -own.delta, reason: "rating_withdrawn", refType: "rating", refId: rating.id });
       await repo.appendLedger(deltas);
       await recomputeRecipeScores(ctx.db, recipeId);
+      for (const id of affected) if (id !== recipeId) await enqueueOrRun(ctx.db, "recompute_recipe_scores", id);
       return json({ ok: true });
     }),
 });

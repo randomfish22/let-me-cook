@@ -1,6 +1,6 @@
 import { ProfilePatch } from "@letmecook/contract";
 import { DEFAULT_TIERS, onFollow, onUnfollow, tasteMatch, tierProgress } from "@letmecook/core";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { drizzleRatingRepo } from "../db/ratingRepo.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
@@ -90,9 +90,11 @@ export const socialHandlers = (ctx: ApiContext) => ({
         .leftJoin(t.cuisines, eq(t.cuisines.id, t.recipes.cuisineId))
         .where(and(...conds, cuisine ? eq(t.cuisines.slug, cuisine) : undefined))
         .orderBy(t.userRankings.position);
-      const sums = await summaries(ctx, rows.map((r) => r.id));
+      const sums = await summaries(ctx, rows.map((r) => r.id), viewerId);
       const byId = new Map(sums.map((s) => [s.id, s]));
-      return json({ items: rows.map((r, i) => ({ rank: i, score: r.score, recipe: byId.get(r.id)! })), nextCursor: null });
+      // Removed recipes have no summary; skip them and keep ranks contiguous.
+      const shown = rows.filter((r) => byId.has(r.id));
+      return json({ items: shown.map((r, i) => ({ rank: i, score: r.score, recipe: byId.get(r.id)! })), nextCursor: null });
     }),
 
   follow: (req: Request, ref: string) =>
@@ -165,7 +167,12 @@ export const socialHandlers = (ctx: ApiContext) => ({
   feed: (req: Request) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
-      const followed = await ctx.db.select({ id: t.follows.followeeId }).from(t.follows).where(eq(t.follows.followerId, me));
+      // Cooks with private ratings stay out of the feed, even for their followers.
+      const followed = await ctx.db
+        .select({ id: t.follows.followeeId })
+        .from(t.follows)
+        .innerJoin(t.users, eq(t.users.id, t.follows.followeeId))
+        .where(and(eq(t.follows.followerId, me), ne(t.users.listPrivacy, "private")));
       const ids = followed.map((f) => f.id);
       if (!ids.length) return json({ items: [], nextCursor: null });
       const rows = await ctx.db
@@ -175,7 +182,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
         })
         .from(t.userRatings)
         .innerJoin(t.users, eq(t.users.id, t.userRatings.userId))
-        .innerJoin(t.recipes, eq(t.recipes.id, t.userRatings.recipeId))
+        .innerJoin(t.recipes, and(eq(t.recipes.id, t.userRatings.recipeId), ne(t.recipes.status, "removed")))
         .where(inArray(t.userRatings.userId, ids))
         .orderBy(desc(t.userRatings.completedAt))
         .limit(30);

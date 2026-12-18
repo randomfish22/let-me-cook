@@ -75,7 +75,7 @@ describe("API handlers", () => {
     expect(progress.tier.name).toBe("First-Time Chef");
   });
 
-  it("end to end: publish, rate, score shows once 3 people have rated, blend sorts", async () => {
+  it("end to end: publish, rate, scores show, blend sorts", async () => {
     const author = await makeUser(db);
     const h = recipeHandlers(ctx);
     const { id: a } = await (await h.create(post("/r", author.id, recipeBody("Alpha")))).json();
@@ -96,9 +96,10 @@ describe("API handlers", () => {
     expect(detail.myRating?.tasteBucket).toBe("loved");
 
     const list = z.object({ items: z.array(RecipeSummary) }).parse(await (await h.list(get("/r?preset=weeknight_hero"))).json());
-    // Beta has one rating so its taste is hidden and it can't be blended; Alpha can.
-    expect(list.items.map((i) => i.id)).toEqual([a]);
+    // Both are scored (one rating is enough to show), Alpha first; unrated recipes follow with no overall.
+    expect(list.items.slice(0, 2).map((i) => i.id)).toEqual([a, b]);
     expect(list.items[0]!.overall).toBeGreaterThan(8);
+    expect(list.items.slice(2).every((i) => i.overall === null && i.taste.score === null)).toBe(true);
 
     const byTaste = z.object({ items: z.array(RecipeSummary) }).parse(await (await h.list(get("/r?sort=taste&cuisine=italian"))).json());
     expect(byTaste.items[0]!.id).toBe(a);

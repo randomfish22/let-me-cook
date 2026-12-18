@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed-cli.ts",
-    "db:clear-placeholders": "tsx src/db/clear-placeholders-cli.ts"
+    "db:clear-placeholders": "tsx src/db/clear-placeholders-cli.ts",
+    "db:rescore": "tsx src/db/rescore-cli.ts"
   },
   "dependencies": {
     "@letmecook/contract": "workspace:*",

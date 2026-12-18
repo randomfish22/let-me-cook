@@ -22,10 +22,12 @@ export const Page = <T extends z.ZodTypeAny>(item: T) =>
 
 // ---- recipes ----
 export const ScoreDisplay = z.object({
-  /** 0-10, one decimal; null when hidden ("New"). */
+  /** Community score 0-10, one decimal; null only when nobody has rated it ("New"). */
   score: z.number().min(0).max(10).nullable(),
   ratingCount: z.number().int().nonnegative(),
   label: z.string(),
+  /** The signed-in viewer's own score for this recipe, or null if they haven't rated it. */
+  mine: z.number().min(0).max(10).nullable().default(null),
 });
 
 export const IngredientSchema = z.object({

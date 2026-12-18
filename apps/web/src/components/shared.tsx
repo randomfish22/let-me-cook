@@ -190,8 +190,9 @@ export function Scores({ r }: { r: RecipeSummary }) {
     <div className="scores">
       {r.overall != null && <strong>Overall {r.overall.toFixed(1)}</strong>}
       {(["taste", "ease"] as const).map((k) => (
-        <span key={k}>
+        <span key={k} title={r[k].label}>
           {k} <b>{r[k].score?.toFixed(1) ?? r[k].label}</b>
+          {r[k].mine != null && <small> · you {r[k].mine!.toFixed(1)}</small>}
         </span>
       ))}
       <span>

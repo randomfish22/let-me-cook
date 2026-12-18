@@ -41,7 +41,7 @@ export const listHandlers = (ctx: ApiContext) => ({
       const userId = await requireUser(ctx, req);
       await ownList(ctx, userId, listId);
       const items = await ctx.db.select({ id: t.listItems.recipeId }).from(t.listItems).where(eq(t.listItems.listId, listId)).orderBy(sql`${t.listItems.addedAt} desc`);
-      return json({ items: await summaries(ctx, items.map((i) => i.id)), nextCursor: null });
+      return json({ items: await summaries(ctx, items.map((i) => i.id), userId), nextCursor: null });
     }),
 
   addItem: (req: Request, listId: string) =>
@@ -50,8 +50,8 @@ export const listHandlers = (ctx: ApiContext) => ({
       const list = await ownList(ctx, userId, listId);
       if (list.kind === "cooked") throw new HttpError(400, "cooked_by_rating", "Rate a recipe to mark it cooked");
       const { recipeId } = await body(req, ItemBody);
-      const [r] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.id, recipeId));
-      if (!r) throw new HttpError(404, "not_found", "Recipe not found");
+      const [r] = await ctx.db.select({ id: t.recipes.id, status: t.recipes.status }).from(t.recipes).where(eq(t.recipes.id, recipeId));
+      if (!r || r.status === "removed") throw new HttpError(404, "not_found", "Recipe not found");
       await ctx.db.insert(t.listItems).values({ listId, recipeId }).onConflictDoNothing();
       return json({ ok: true }, 201);
     }),

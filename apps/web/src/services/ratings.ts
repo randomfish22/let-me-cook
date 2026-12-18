@@ -34,7 +34,8 @@ export interface RatingRepo {
   loadSession(userId: string, sessionId: string): Promise<rating.RatingSession | null>;
   deleteSession(sessionId: string): Promise<void>;
   /** Persists lists, cost vote, and the user_ratings row in one transaction. Returns previous taste bucket if any. */
-  commit(row: RatingResultRow): Promise<{ ratingId: string; previousTasteBucket: TasteBucket | null; firstCompletion: boolean }>;
+  /** `affected` lists every recipe whose score from this cook changed (the rated one plus any that shifted). */
+  commit(row: RatingResultRow): Promise<{ ratingId: string; previousTasteBucket: TasteBucket | null; firstCompletion: boolean; affected?: string[] }>;
   dailyUsage(userId: string): Promise<DailyUsage>;
   appendLedger(deltas: LedgerDelta[]): Promise<void>;
   /** Enqueue recompute of recipe_scores (debounced background job). */
@@ -112,7 +113,7 @@ export async function answerRating(repo: RatingRepo, userId: string, sessionId: 
     });
   }
   if (deltas.length) await repo.appendLedger(deltas);
-  await repo.enqueueRecompute(done.recipeId);
+  for (const id of new Set([done.recipeId, ...(committed.affected ?? [])])) await repo.enqueueRecompute(id);
   await repo.deleteSession(sessionId);
 
   const out = view(sessionId, next);
