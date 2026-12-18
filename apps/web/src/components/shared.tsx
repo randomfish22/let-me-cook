@@ -199,6 +199,7 @@ export function Scores({ r }: { r: RecipeSummary }) {
         Cost <b>{r.cost ?? "—"}</b>
       </span>
       <span className="rating-count">
+        {r.isNew && <span className="new-tag">New</span>}{" "}
         {r.taste.ratingCount
           ? `${r.taste.ratingCount} ${r.taste.ratingCount === 1 ? "rating" : "ratings"}`
           : "No ratings yet"}

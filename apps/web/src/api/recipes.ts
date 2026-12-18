@@ -1,5 +1,5 @@
 import { RecipeInput, RecipeQuery, type RecipeSummary } from "@letmecook/contract";
-import { PRESETS, blend, dollarSigns, onRecipePublished, type Weights } from "@letmecook/core";
+import { PRESETS, blend, compareConfident, confidentScore, costInternalScore, dollarSigns, flipStats, NEW_UNTIL_RATINGS, onRecipePublished, type ScoreStats, type Weights } from "@letmecook/core";
 import { exactHash } from "@letmecook/importer";
 import { and, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { drizzleRatingRepo } from "../db/ratingRepo.js";
@@ -73,9 +73,41 @@ export async function summaries(ctx: ApiContext, ids: string[], viewerId: string
         overall: null,
         cover: x.r.photos[0] ?? null,
         dietary: x.r.dietary as RecipeSummary["dietary"],
+        isNew: Math.max(...sc.filter((s) => s.dimension !== "cost").map((s) => s.ratingCount), 0) < NEW_UNTIL_RATINGS,
       },
     ];
   });
+}
+
+type Dim = "taste" | "ease" | "cost";
+
+/**
+ * Per-recipe rating stats (count, average, spread) for the confidence sort, plus the
+ * site-wide mean of each dimension. Cost is on the internal 0-10 scale (10 = cheapest).
+ */
+async function scoreStats(ctx: ApiContext, ids: string[]) {
+  const byRecipe = new Map<string, ScoreStats>();
+  const siteMean: Record<Dim, number> = { taste: 5, ease: 5, cost: 5 };
+  if (!ids.length) return { byRecipe, siteMean };
+  const [ranked, cost, rankedSite, costSite] = await Promise.all([
+    ctx.db
+      .select({ id: t.userRankings.recipeId, d: t.userRankings.dimension, n: sql<number>`count(*)::int`, mean: sql<number>`avg(${t.userRankings.score})::float8`, sd: sql<number | null>`stddev_samp(${t.userRankings.score})::float8` })
+      .from(t.userRankings)
+      .where(inArray(t.userRankings.recipeId, ids))
+      .groupBy(t.userRankings.recipeId, t.userRankings.dimension),
+    ctx.db
+      .select({ id: t.userCostVotes.recipeId, n: sql<number>`count(*)::int`, mean: sql<number>`avg(${t.userCostVotes.priceLevel})::float8`, sd: sql<number | null>`stddev_samp(${t.userCostVotes.priceLevel})::float8` })
+      .from(t.userCostVotes)
+      .where(inArray(t.userCostVotes.recipeId, ids))
+      .groupBy(t.userCostVotes.recipeId),
+    ctx.db.select({ d: t.userRankings.dimension, mean: sql<number | null>`avg(${t.userRankings.score})::float8` }).from(t.userRankings).groupBy(t.userRankings.dimension),
+    ctx.db.select({ mean: sql<number | null>`avg(${t.userCostVotes.priceLevel})::float8` }).from(t.userCostVotes),
+  ]);
+  for (const r of ranked) byRecipe.set(`${r.id}:${r.d}`, { n: r.n, mean: r.mean, sd: r.sd });
+  for (const r of cost) byRecipe.set(`${r.id}:cost`, { n: r.n, mean: costInternalScore(r.mean), sd: r.sd == null ? null : r.sd * 2.5 });
+  for (const r of rankedSite) if (r.mean != null) siteMean[r.d] = r.mean;
+  if (costSite[0]?.mean != null) siteMean.cost = costInternalScore(costSite[0].mean);
+  return { byRecipe, siteMean };
 }
 
 export const recipeHandlers = (ctx: ApiContext) => ({
@@ -138,30 +170,35 @@ export const recipeHandlers = (ctx: ApiContext) => ({
         items = blended.filter((i) => i.overall !== null);
       }
 
-      const num = (x: number | null, dir: 1 | -1) => (x ?? -1) * dir;
-      // Ties go to the recipe more people have rated.
-      const more = (a: RecipeSummary, b: RecipeSummary) => b.taste.ratingCount - a.taste.ratingCount;
-      const low = new Set(q.low ?? []);
-      if (weights && low.size) {
-        // Low-first dimensions count as 10 minus their score. Overall is hidden
-        // because a flipped blend isn't a quality score.
-        const dims = (["taste", "ease", "cost"] as const).filter((d) => weights[d] > 0);
-        const total = dims.reduce((n, d) => n + weights[d], 0);
-        const key = new Map(
-          items.map((i) => {
-            const scores = { taste: i.taste.score, ease: i.ease.score, priceLevel: level.get(i.id) ?? null };
-            const sum = dims.reduce((n, d) => {
-              const v = blend(scores, { taste: 0, ease: 0, cost: 0, [d]: 1 })!;
-              return n + weights[d] * (low.has(d) ? 10 - v : v);
-            }, 0);
-            return [i.id, sum / total];
-          }),
-        );
-        items = items.map((i) => ({ ...i, overall: null })).sort((a, b) => key.get(b.id)! - key.get(a.id)! || more(a, b));
-      } else if (weights) items.sort((a, b) => b.overall! - a.overall! || more(a, b));
-      else if (q.sort === "taste") items.sort((a, b) => num(b.taste.score, 1) - num(a.taste.score, 1));
-      else if (q.sort === "ease") items.sort((a, b) => num(b.ease.score, 1) - num(a.ease.score, 1));
-      else if (q.sort === "cost") items.sort((a, b) => (level.get(a.id) ?? 99) - (level.get(b.id) ?? 99));
+      // Order by a confidence-adjusted score (packages/core/src/scoring/confidence.ts):
+      // cards show the plain average, but one cook's 10 ranks below a 9.0 from
+      // many cooks. Low-first goals rank by the bound on 10 minus the score.
+      // Ties go to the recipe more people have rated; unrated go last.
+      const sortDims: Weights | null = weights ?? (q.sort === "taste" || q.sort === "ease" || q.sort === "cost" ? { taste: 0, ease: 0, cost: 0, [q.sort]: 1 } : null);
+      if (sortDims) {
+        const low = new Set(q.low ?? []);
+        const stats = await scoreStats(ctx, items.map((i) => i.id));
+        const dims = (["taste", "ease", "cost"] as const).filter((d) => sortDims[d] > 0);
+        const total = dims.reduce((n, d) => n + sortDims[d], 0);
+        const keyed = items.map((i) => {
+          let sum = 0;
+          let n = 0;
+          let key: number | null = 0;
+          for (const d of dims) {
+            const raw = stats.byRecipe.get(`${i.id}:${d}`) ?? { n: 0, mean: 0, sd: null };
+            const st = low.has(d) ? flipStats(raw) : raw;
+            const site = low.has(d) ? 10 - stats.siteMean[d] : stats.siteMean[d];
+            const b = confidentScore(st, site);
+            if (b === null) key = null;
+            else if (key !== null) sum += sortDims[d] * b;
+            n += raw.n;
+          }
+          return { item: i, key: key === null ? null : sum / total, n };
+        });
+        keyed.sort((a, b) => compareConfident(a, b));
+        // A flipped blend isn't a quality score, so Overall is hidden then.
+        items = keyed.map((k) => (weights && low.size ? { ...k.item, overall: null } : k.item));
+      }
       items = [...items, ...unscored];
 
       const start = q.cursor ? Number(q.cursor) || 0 : 0;

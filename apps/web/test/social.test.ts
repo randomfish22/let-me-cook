@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte, lt } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { ApiContext } from "../src/api/context.js";
 import { discoverHandlers } from "../src/api/discover.js";
@@ -109,7 +109,11 @@ describe("search sort direction", () => {
     const high = await scores("/r?sort=blend&wTaste=1&limit=50");
     const low = await scores("/r?sort=blend&wTaste=1&low=taste&limit=50");
     expect(high.length).toBeGreaterThan(1);
-    expect(low.map((i) => i.taste.score)).toEqual(high.map((i) => i.taste.score).reverse());
+    // Order uses confidence bounds (not plain averages), so it isn't an exact
+    // reverse, but the least tasty end must lead.
+    const sorted = high.map((i) => i.taste.score).sort((a, b) => a - b);
+    expect(low[0]!.taste.score).toBeLessThanOrEqual(sorted[Math.floor(sorted.length / 2)]!);
+    expect(high[0]!.taste.score).toBeGreaterThanOrEqual(sorted[Math.floor(sorted.length / 2)]!);
     expect(low.every((i) => i.overall === null)).toBe(true);
   });
 });
@@ -134,13 +138,19 @@ describe("discovery", () => {
   it("trending puts a loved real recipe ahead of new ones and placeholders", async () => {
     const DAY = 24 * 60 * 60 * 1000;
     const cook = await makeUser(db, "realcook");
+    // Brand-new accounts count for less in Trending; this cook is established.
+    await db.update(t.users).set({ createdAt: new Date(Date.now() - 60 * DAY) }).where(eq(t.users.id, cook.id));
     const loved = await makeRecipe(db, { authorId: cook.id, title: "Loved lasagna" });
     await db.update(t.recipes).set({ createdAt: new Date(Date.now() - 10 * DAY) }).where(eq(t.recipes.id, loved.id));
     await db.insert(t.userRatings).values({ userId: cook.id, recipeId: loved.id, tasteBucket: "loved", completedAt: new Date(Date.now() - 2 * DAY) });
     const fresh = await makeRecipe(db, { authorId: cook.id, title: "Brand new soup" });
     const items: { id: string }[] = (await (await discoverHandlers(ctx).trending()).json()).items;
     expect(items.slice(0, 2).map((i) => i.id)).toEqual([loved.id, fresh.id]);
-    expect(items.length).toBe(20); // placeholders still fill the rest
+    // Placeholders still fill the rest, except low-rated ones (average under 5 with 3+ ratings).
+    expect(items.length).toBeGreaterThan(10);
+    const low = await db.select({ id: t.recipeScores.recipeId }).from(t.recipeScores).where(and(eq(t.recipeScores.dimension, "taste"), gte(t.recipeScores.ratingCount, 3), lt(t.recipeScores.score, 5)));
+    expect(low.length).toBeGreaterThan(0);
+    expect(items.some((i) => low.some((l) => l.id === i.id))).toBe(false);
   });
 
   it("for-you gives new users a cold-start fallback", async () => {

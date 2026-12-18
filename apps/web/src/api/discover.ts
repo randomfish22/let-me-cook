@@ -1,17 +1,12 @@
-import { tasteMatch } from "@letmecook/core";
+import { DEFAULT_TRENDING, tasteMatch, trendingScores, type TrendingEvent } from "@letmecook/core";
 import { ingredientOverlap } from "@letmecook/importer";
-import { and, desc, eq, gte, inArray, like, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, like, ne, or, sql } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, handle, json } from "./http.js";
 import { PLACEHOLDER_DOMAIN } from "../db/placeholders.js";
 import { summaries } from "./recipes.js";
 
-const HALF_LIFE_DAYS = 7;
-const NEW_HALF_LIFE_DAYS = 3;
-const NEW_BOOST = 1.5;
-/** How much one rating counts toward Trending, by how much the cook liked it. */
-const TASTE_WEIGHT = { loved: 2, fine: 1, not_for_me: 0.25 } as const;
 const DAY = 24 * 60 * 60 * 1000;
 const page = async (ctx: ApiContext, ids: string[], viewerId: string | null = null) =>
   json({ items: await summaries(ctx, ids, viewerId), nextCursor: null });
@@ -24,50 +19,53 @@ async function unrated(ctx: ApiContext, userId: string): Promise<Set<string>> {
 
 export const discoverHandlers = (ctx: ApiContext) => ({
   /**
-   * Trending (PLAN.md 5.3.2), built to work while the catalog is small:
-   * - each rating in the last 30 days adds 2 if loved, 1 if fine, 0.25 if
-   *   not for me, halving every 7 days, so well-liked recipes rank higher;
-   * - each save to Want to cook or a custom list adds 0.5, same decay;
-   * - a recipe published in the last 14 days gets a newness boost of 1.5,
-   *   halving every 3 days, so new imports show up before anyone rates them
-   *   but don't outrank a recipe someone loved;
-   * - if that still gives fewer than 20, the newest recipes fill the rest;
+   * Trending (PLAN.md 5.3.2): momentum, not quality. The scoring rules and
+   * tuning constants live in packages/core/src/scoring/trending.ts. This loads
+   * the raw activity (window + baseline), scores it, then:
+   * - if that gives fewer than 20, the newest recipes fill the rest;
    * - seeded placeholder recipes (example.test) always come after real ones.
    */
   trending: (req?: Request) =>
     handle(async () => {
-      const decay = (col: unknown, halfLifeDays: number, weight = sql`1`) =>
-        sql<number>`sum(${weight} * power(0.5, extract(epoch from (now() - ${col})) / (86400.0 * ${halfLifeDays})))::float8`;
-      const tasteWeight = sql`(case ${t.userRatings.tasteBucket} when 'loved' then ${TASTE_WEIGHT.loved}::float8 when 'fine' then ${TASTE_WEIGHT.fine}::float8 else ${TASTE_WEIGHT.not_for_me}::float8 end)`;
-      const since = new Date(Date.now() - 30 * DAY);
+      const cfg = DEFAULT_TRENDING;
+      const now = new Date();
+      const since = new Date(now.getTime() - (cfg.windowDays + cfg.baselineDays) * DAY);
       const published = eq(t.recipes.status, "published");
-      const [ratings, saves, fresh] = await Promise.all([
+      const [ratings, saves, imports, recipes] = await Promise.all([
         ctx.db
-          .select({ id: t.userRatings.recipeId, w: decay(t.userRatings.completedAt, HALF_LIFE_DAYS, tasteWeight) })
+          .select({ recipeId: t.userRatings.recipeId, userId: t.userRatings.userId, kind: t.userRatings.tasteBucket, at: t.userRatings.completedAt, userCreatedAt: t.users.createdAt })
           .from(t.userRatings)
-          .innerJoin(t.recipes, and(eq(t.recipes.id, t.userRatings.recipeId), published))
-          .where(gte(t.userRatings.completedAt, since))
-          .groupBy(t.userRatings.recipeId),
+          .innerJoin(t.users, eq(t.users.id, t.userRatings.userId))
+          .where(gte(t.userRatings.completedAt, since)),
         ctx.db
-          .select({ id: t.listItems.recipeId, w: decay(t.listItems.addedAt, HALF_LIFE_DAYS) })
+          .select({ recipeId: t.listItems.recipeId, userId: t.userLists.userId, at: t.listItems.addedAt, userCreatedAt: t.users.createdAt })
           .from(t.listItems)
           .innerJoin(t.userLists, and(eq(t.userLists.id, t.listItems.listId), ne(t.userLists.kind, "cooked")))
-          .innerJoin(t.recipes, and(eq(t.recipes.id, t.listItems.recipeId), published))
-          .where(gte(t.listItems.addedAt, since))
-          .groupBy(t.listItems.recipeId),
+          .innerJoin(t.users, eq(t.users.id, t.userLists.userId))
+          .where(gte(t.listItems.addedAt, since)),
+        // Someone importing a recipe that's already here is a sign of interest.
         ctx.db
-          .select({ id: t.recipes.id, w: decay(t.recipes.createdAt, NEW_HALF_LIFE_DAYS) })
+          .select({ recipeId: t.imports.existingRecipeId, userId: t.imports.userId, at: t.imports.createdAt, userCreatedAt: t.users.createdAt })
+          .from(t.imports)
+          .innerJoin(t.users, eq(t.users.id, t.imports.userId))
+          .where(and(gte(t.imports.createdAt, since), isNotNull(t.imports.existingRecipeId))),
+        ctx.db
+          .select({ id: t.recipes.id, createdAt: t.recipes.createdAt, average: t.recipeScores.score, ratingCount: t.recipeScores.ratingCount })
           .from(t.recipes)
-          .where(and(published, gte(t.recipes.createdAt, new Date(Date.now() - 14 * DAY))))
-          .groupBy(t.recipes.id),
+          .leftJoin(t.recipeScores, and(eq(t.recipeScores.recipeId, t.recipes.id), eq(t.recipeScores.dimension, "taste")))
+          .where(published),
       ]);
-      const score = new Map<string, number>();
-      const add = (rows: { id: string; w: number }[], factor: number) => {
-        for (const r of rows) score.set(r.id, (score.get(r.id) ?? 0) + factor * r.w);
-      };
-      add(ratings, 1);
-      add(saves, 0.5);
-      add(fresh, NEW_BOOST);
+      const events: TrendingEvent[] = [
+        // Taste buckets are loved / fine / not_for_me; anything else counts as fine.
+        ...ratings.map((r) => ({ ...r, kind: r.kind === "loved" || r.kind === "not_for_me" ? r.kind : ("fine" as const) })),
+        ...saves.map((s) => ({ ...s, kind: "save" as const })),
+        ...imports.map((i) => ({ ...i, recipeId: i.recipeId!, kind: "import" as const })),
+      ];
+      const scored = trendingScores(
+        events,
+        recipes.map((r) => ({ ...r, ratingCount: r.ratingCount ?? 0, average: r.ratingCount ? r.average : null })),
+        now,
+      );
       const placeholders = new Set(
         (
           await ctx.db
@@ -77,8 +75,12 @@ export const discoverHandlers = (ctx: ApiContext) => ({
             .where(or(eq(t.recipes.sourceSite, PLACEHOLDER_DOMAIN), like(t.users.email, `%@${PLACEHOLDER_DOMAIN}`)))
         ).map((r) => r.id),
       );
+      // Low-rated recipes stay out of Trending, fill included.
+      const lowRated = new Set(
+        recipes.filter((r) => (r.ratingCount ?? 0) >= cfg.minAverageRatings && r.average! < cfg.minAverage).map((r) => r.id),
+      );
       const real = (id: string) => !placeholders.has(id);
-      const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      const ranked = scored.map((x) => x.id);
       const ids = ranked.filter(real).slice(0, 20);
       if (ids.length < 20) {
         const newest = (
@@ -91,7 +93,7 @@ export const discoverHandlers = (ctx: ApiContext) => ({
         ).map((n) => n.id);
         // Real recipes first, then placeholders, each by score then newness.
         for (const id of [...newest.filter(real), ...ranked.filter((x) => !real(x)), ...newest])
-          if (ids.length < 20 && !ids.includes(id)) ids.push(id);
+          if (ids.length < 20 && !ids.includes(id) && !lowRated.has(id)) ids.push(id);
       }
       return page(ctx, ids, req ? await ctx.getUserId(req) : null);
     }),

@@ -914,3 +914,14 @@ form button.submit {
   padding: 6px 2px;
   text-transform: none;
 }
+/* "New" tag for recipes with fewer than 5 ratings. */
+.scores span.rating-count .new-tag {
+  background: var(--green);
+  color: var(--paper);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.75em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

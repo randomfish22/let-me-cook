@@ -11,3 +11,5 @@ export * from "./points/config.js";
 export * from "./points/events.js";
 export * from "./points/ledger.js";
 export * from "./social/tasteMatch.js";
+export * from "./scoring/confidence.js";
+export * from "./scoring/trending.js";

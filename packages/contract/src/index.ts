@@ -71,6 +71,8 @@ export const RecipeSummary = z.object({
   /** First cover photo id, for cards. */
   cover: z.string().nullable().default(null),
   dietary: z.array(Dietary).default([]),
+  /** Fewer than 5 ratings: cards show a "New" tag. It still ranks, just lower. */
+  isNew: z.boolean().default(false),
 });
 export type RecipeSummary = z.infer<typeof RecipeSummary>;
 
