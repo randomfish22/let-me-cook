@@ -62,6 +62,7 @@ export const ratingHandlers = (ctx: ApiContext) => ({
   rerank: (req: Request, recipeId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "rerank", userId);
       const { dimension } = await body(req, RerankRequest);
       return json(await toStep(ctx, await startRerank(drizzleRatingRepo(ctx.db), userId, recipeId, dimension)));
     }),

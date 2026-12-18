@@ -287,6 +287,7 @@ export const recipeHandlers = (ctx: ApiContext) => ({
   update: (req: Request, id: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "recipeUpdate", userId);
       const [row] = await ctx.db.select().from(t.recipes).where(eq(t.recipes.id, id));
       if (!row || row.status === "removed") throw new HttpError(404, "not_found", "Recipe not found");
       if (row.authorId !== userId && row.importedBy !== userId) throw new HttpError(403, "forbidden", "Only the author can edit this recipe");

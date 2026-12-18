@@ -5,6 +5,7 @@ import { unmarkCooked } from "../db/builtInLists.js";
 import { enqueueOrRun } from "../server/jobs.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
+import { rateLimit } from "./rateLimit.js";
 import { HttpError, handle, json } from "./http.js";
 
 /**
@@ -16,6 +17,7 @@ export const withdrawHandlers = (ctx: ApiContext) => ({
   remove: (req: Request, recipeId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "ratingWithdraw", userId);
       const repo = drizzleRatingRepo(ctx.db);
       const [rating] = await ctx.db.select().from(t.userRatings).where(and(eq(t.userRatings.userId, userId), eq(t.userRatings.recipeId, recipeId)));
       if (!rating) throw new HttpError(404, "not_found", "You haven't rated this recipe");

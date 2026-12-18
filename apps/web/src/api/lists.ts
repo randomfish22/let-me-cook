@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ensureBuiltInLists } from "../db/builtInLists.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
+import { rateLimit } from "./rateLimit.js";
 import { HttpError, body, handle, json } from "./http.js";
 import { summaries } from "./recipes.js";
 
@@ -31,6 +32,7 @@ export const listHandlers = (ctx: ApiContext) => ({
   create: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "listWrite", userId);
       const input = await body(req, ListCreate);
       const [row] = await ctx.db.insert(t.userLists).values({ userId, name: input.name, privacy: input.privacy, kind: "custom" }).returning();
       return json({ id: row!.id, name: row!.name, kind: row!.kind, privacy: row!.privacy, count: 0 }, 201);
@@ -47,6 +49,7 @@ export const listHandlers = (ctx: ApiContext) => ({
   addItem: (req: Request, listId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "listWrite", userId);
       const list = await ownList(ctx, userId, listId);
       if (list.kind === "cooked") throw new HttpError(400, "cooked_by_rating", "Rate a recipe to mark it cooked");
       const { recipeId } = await body(req, ItemBody);
@@ -63,6 +66,7 @@ export const listHandlers = (ctx: ApiContext) => ({
   removeItem: (req: Request, listId: string, recipeId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "listWrite", userId);
       const list = await ownList(ctx, userId, listId);
       if (list.kind === "cooked") throw new HttpError(400, "cooked_by_rating", "Withdraw your rating to take a recipe off Cooked");
       await ctx.db.delete(t.listItems).where(and(eq(t.listItems.listId, listId), eq(t.listItems.recipeId, recipeId)));
@@ -72,6 +76,7 @@ export const listHandlers = (ctx: ApiContext) => ({
   remove: (req: Request, listId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "listWrite", userId);
       const list = await ownList(ctx, userId, listId);
       if (list.kind !== "custom") throw new HttpError(400, "invalid_request", "Built-in lists can't be deleted");
       await ctx.db.delete(t.userLists).where(eq(t.userLists.id, listId));

@@ -71,6 +71,7 @@ export const claimHandlers = (ctx: ApiContext) => ({
   verify: (req: Request, id: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "claimVerify", userId);
       const claim = await ownClaim(ctx, userId, id);
       if (claim.status === "verified") return json(view(claim));
       const [{ n }] = (await ctx.db
@@ -92,6 +93,7 @@ export const claimHandlers = (ctx: ApiContext) => ({
   bulkImport: (req: Request, id: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "claimImport", userId);
       const claim = await ownClaim(ctx, userId, id);
       if (claim.status !== "verified") throw new HttpError(403, "not_verified", "Verify the domain first");
       // Re-check: if the proof lapsed, credit is suspended (PLAN.md 4.4).

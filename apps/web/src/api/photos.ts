@@ -60,6 +60,7 @@ export const photoHandlers = (ctx: ApiContext) => ({
   putAvatar: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "profileUpdate", userId);
       const url = photoUrl(await storePhoto(ctx, req, userId));
       await setAvatar(ctx, userId, url);
       return json({ avatarUrl: url });
@@ -69,6 +70,7 @@ export const photoHandlers = (ctx: ApiContext) => ({
   deleteAvatar: (req: Request) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "profileUpdate", userId);
       await setAvatar(ctx, userId, null);
       return json({ avatarUrl: null });
     }),

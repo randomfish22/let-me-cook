@@ -107,6 +107,7 @@ export const importHandlers = (ctx: ApiContext) => ({
   confirm: (req: Request, importId: string) =>
     handle(async () => {
       const userId = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "importConfirm", userId);
       const [imp] = await ctx.db.select().from(t.imports).where(and(eq(t.imports.id, importId), eq(t.imports.userId, userId)));
       if (!imp) throw new HttpError(404, "not_found", "Import not found");
       if (imp.status !== "ready" || !imp.parsed) throw new HttpError(409, "not_ready", "This import can't be saved");

@@ -135,6 +135,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
   unfollow: (req: Request, ref: string) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "follow", me);
       const targetId = await resolveUserId(ctx, ref);
       const removed = await ctx.db.delete(t.follows).where(and(eq(t.follows.followerId, me), eq(t.follows.followeeId, targetId))).returning({ id: t.follows.id });
       if (removed.length) {
@@ -172,6 +173,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
   updateMe: (req: Request) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
+      await rateLimit(ctx.db, "profileUpdate", me);
       const { avatarUrl, ...patch } = await body(req, ProfilePatch);
       if (Object.keys(patch).length) await ctx.db.update(t.users).set(patch).where(eq(t.users.id, me));
       if (avatarUrl !== undefined) await setAvatar(ctx, me, avatarUrl);

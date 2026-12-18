@@ -21,6 +21,16 @@ export const LIMITS = {
   claimCreate: { max: 5, windowSec: 86400 },
   magicLinkIp: { max: 20, windowSec: 3600 },
   magicLinkEmail: { max: 5, windowSec: 3600 },
+  // Every other signed-in write has a ceiling too, generous enough that real cooks never meet it.
+  recipeUpdate: { max: 60, windowSec: 3600 },
+  importConfirm: { max: 40, windowSec: 86400 },
+  ratingWithdraw: { max: 60, windowSec: 3600 },
+  rerank: { max: 60, windowSec: 3600 },
+  listWrite: { max: 300, windowSec: 3600 },
+  profileUpdate: { max: 30, windowSec: 3600 },
+  claimVerify: { max: 30, windowSec: 3600 },
+  claimImport: { max: 10, windowSec: 86400 },
+  moderation: { max: 500, windowSec: 3600 },
 } satisfies Record<string, Limit>;
 
 /**

@@ -101,6 +101,7 @@ export const moderationHandlers = (ctx: ApiContext) => ({
   resolve: (req: Request, reportId: string) =>
     handle(async () => {
       const modId = await requireModerator(ctx, req);
+      await rateLimit(ctx.db, "moderation", modId);
       const { action } = await body(req, ResolveInput);
       const [report] = await ctx.db.select().from(t.reports).where(eq(t.reports.id, reportId));
       if (!report) throw new HttpError(404, "not_found", "Report not found");
@@ -122,7 +123,7 @@ export const moderationHandlers = (ctx: ApiContext) => ({
 
   blockDomain: (req: Request) =>
     handle(async () => {
-      await requireModerator(ctx, req);
+      await rateLimit(ctx.db, "moderation", await requireModerator(ctx, req));
       const { domain, reason } = await body(req, BlockDomainInput);
       await ctx.db
         .insert(t.blockedDomains)
