@@ -16,6 +16,7 @@ import { Combo } from "../../components/combo";
 import { FOLLOW } from "../../lib/labels";
 import { refreshWantToCook } from "../../components/wantToCook";
 import { NewList } from "../../components/newList";
+import { AvatarEditor } from "../../components/avatar";
 
 const tabs = {
   cooked: "Cooked",
@@ -137,14 +138,23 @@ function Identity({
   loading: boolean;
 }) {
   const progress = useData("/me/progress", Progress).data;
+  const [avatar, setAvatar] = useState<string | null>();
   return (
     <section className="identity">
-      <div>
+      {me && (
+        <AvatarEditor
+          url={avatar === undefined ? me.avatarUrl : avatar}
+          name={me.displayName}
+          handle={me.handle}
+          onSaved={setAvatar}
+        />
+      )}
+      <div className="identity-main">
         <div className="meta">{me ? "@" + me.handle : "Your kitchen"}</div>
         <h1>{me?.displayName ?? (loading ? "…" : "My profile")}</h1>
         {me?.bio && <p>{me.bio}</p>}
         {me && (
-          <div className="row">
+          <div className="follows">
             <a href={"/u/" + me.handle + "/followers"}>
               <b>{me.followers}</b> {FOLLOW.followers}
             </a>

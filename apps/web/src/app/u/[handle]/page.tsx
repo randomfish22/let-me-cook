@@ -13,6 +13,7 @@ import {
 import { api } from "../../../lib/api";
 import { Combo } from "../../../components/combo";
 import { FOLLOW } from "../../../lib/labels";
+import { Avatar } from "../../../components/avatar";
 const match = z.object({ overlap: z.number(), percent: z.number().nullable() });
 export default function Profile() {
   const { handle } = useParams<{ handle: string }>(),
@@ -25,37 +26,50 @@ export default function Profile() {
       <Load path={path} schema={UserProfile}>
         {(u, refresh) => (
           <>
-            <div className="meta">@{u.handle}</div>
-            <h1>{u.displayName}</h1>
-            <p>{u.bio}</p>
-            <strong>{u.tier.name}</strong> · {u.points}{" "}
-            {u.points === 1 ? "point" : "points"}
-            <div className="row">
-              <a href={"/u/" + u.handle + "/followers"}>
-                {u.followers} {FOLLOW.theirFollowers}
-              </a>
-              <a href={"/u/" + u.handle + "/following"}>
-                {u.following} {FOLLOW.following}
-              </a>
-              {u.viewer && (
-                <button
-                  disabled={t.busy}
-                  onClick={() =>
-                    t.run(async () => {
-                      await api(
-                        path + "/follow",
-                        z.object({ following: z.boolean() }),
-                        undefined,
-                        u.viewer?.follows ? "DELETE" : "POST",
-                      );
-                      refresh();
-                    })
-                  }
-                >
-                  {u.viewer.follows ? FOLLOW.unfollow : FOLLOW.follow}
-                </button>
-              )}
-            </div>
+            <section className="identity">
+              <Avatar
+                url={u.avatarUrl}
+                name={u.displayName}
+                handle={u.handle}
+              />
+              <div className="identity-main">
+                <div className="meta">@{u.handle}</div>
+                <h1>{u.displayName}</h1>
+                {u.bio && <p>{u.bio}</p>}
+                <div className="follows">
+                  <a href={"/u/" + u.handle + "/followers"}>
+                    <b>{u.followers}</b> {FOLLOW.theirFollowers}
+                  </a>
+                  <a href={"/u/" + u.handle + "/following"}>
+                    <b>{u.following}</b> {FOLLOW.following}
+                  </a>
+                </div>
+              </div>
+              <div className="identity-side">
+                <strong>{u.tier.name}</strong>
+                <small>
+                  {u.points} {u.points === 1 ? "point" : "points"}
+                </small>
+                {u.viewer && (
+                  <button
+                    disabled={t.busy}
+                    onClick={() =>
+                      t.run(async () => {
+                        await api(
+                          path + "/follow",
+                          z.object({ following: z.boolean() }),
+                          undefined,
+                          u.viewer?.follows ? "DELETE" : "POST",
+                        );
+                        refresh();
+                      })
+                    }
+                  >
+                    {u.viewer.follows ? FOLLOW.unfollow : FOLLOW.follow}
+                  </button>
+                )}
+              </div>
+            </section>
             {t.notice}
             {u.viewer && (
               <Load path={path + "/taste-match"} schema={match}>

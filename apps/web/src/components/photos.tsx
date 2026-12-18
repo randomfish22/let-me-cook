@@ -207,3 +207,52 @@ export function StepPhoto({
     </div>
   );
 }
+
+/** Crops the middle square of a photo to 512px so profile photos stay small and round cleanly. */
+async function squareCrop(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const side = Math.min(bitmap.width, bitmap.height);
+  const out = Math.min(512, side);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = out;
+  canvas
+    .getContext("2d")!
+    .drawImage(
+      bitmap,
+      (bitmap.width - side) / 2,
+      (bitmap.height - side) / 2,
+      side,
+      side,
+      0,
+      0,
+      out,
+      out,
+    );
+  const blob = await new Promise<Blob | null>((ok) =>
+    canvas.toBlob(ok, "image/jpeg", 0.85),
+  );
+  if (!blob || blob.size > MAX_PHOTO_BYTES)
+    throw new Failure(
+      "That photo is too large. Try a smaller one.",
+      "too_large",
+    );
+  return blob;
+}
+
+/** Sets (file) or removes (null) the signed-in user's profile photo. Returns the new avatar URL. */
+export async function saveAvatar(file: File | null): Promise<string | null> {
+  if (file && !file.type.startsWith("image/"))
+    throw new Failure("Choose an image file.", "type");
+  const blob = file && (await squareCrop(file));
+  const res = await fetch("/api/" + API_VERSION + "/me/avatar", {
+    method: file ? "PUT" : "DELETE",
+    ...(blob && { headers: { "Content-Type": blob.type }, body: blob }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok)
+    throw new Failure(
+      data?.error?.message ?? "Couldn’t save your photo",
+      "upload",
+    );
+  return data.avatarUrl ?? null;
+}
