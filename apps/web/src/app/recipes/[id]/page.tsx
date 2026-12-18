@@ -16,6 +16,7 @@ import {
   Cards,
   Report,
   useTask,
+  ScoreChip,
 } from "../../../components/shared";
 import { api, ok } from "../../../lib/api";
 import { WantButton } from "../../../components/wantToCook";
@@ -66,9 +67,11 @@ export default function Recipe() {
             <p>{r.description}</p>
             <Scores r={r} />
             {r.myRating && (
-              <p>
-                Your rating · Taste {r.myRating.taste.toFixed(1)} · Ease{" "}
-                {r.myRating.ease.toFixed(1)} · {r.myRating.cost}
+              <p className="mine">
+                <span>Your rating</span>
+                <ScoreChip label="Taste" score={r.myRating.taste} />
+                <ScoreChip label="Ease" score={r.myRating.ease} />
+                {r.myRating.cost && <b className="tone tone-none">{r.myRating.cost}</b>}
               </p>
             )}
             <div className="row actions">

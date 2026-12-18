@@ -10,7 +10,7 @@ import {
   RecipeSummary,
   UserProfile,
 } from "@letmecook/contract";
-import { Card, Load, Visibility, useTask } from "../../components/shared";
+import { Card, Load, ScoreChip, Visibility, useTask } from "../../components/shared";
 import { api, ok } from "../../lib/api";
 import { Combo } from "../../components/combo";
 import { FOLLOW } from "../../lib/labels";
@@ -196,16 +196,8 @@ function MyRating({ m }: { m?: Mine }) {
   return (
     <div className="mine">
       <span>Your ratings</span>
-      {m.taste && (
-        <b>
-          Taste {m.taste.score.toFixed(1)} · #{m.taste.rank + 1}
-        </b>
-      )}
-      {m.ease && (
-        <b>
-          Ease {m.ease.score.toFixed(1)} · #{m.ease.rank + 1}
-        </b>
-      )}
+      {m.taste && <ScoreChip label="Taste" score={m.taste.score} suffix={` · #${m.taste.rank + 1}`} />}
+      {m.ease && <ScoreChip label="Ease" score={m.ease.score} suffix={` · #${m.ease.rank + 1}`} />}
     </div>
   );
 }

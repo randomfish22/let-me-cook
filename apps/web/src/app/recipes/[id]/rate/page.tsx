@@ -11,7 +11,7 @@ import {
 import type { z } from "zod";
 import { api } from "../../../../lib/api";
 import { signinHref } from "../../../../lib/signinReturn";
-import { Load, useTask } from "../../../../components/shared";
+import { Load, ScoreChip, useTask } from "../../../../components/shared";
 export default function Rate() {
   const { id } = useParams<{ id: string }>(),
     { data, status } = useSession();
@@ -151,9 +151,10 @@ function Wizard({
         {p?.type === "complete" && (
           <>
             <h1>Rating saved</h1>
-            <p>
-              Taste {p.taste.toFixed(1)} · Ease {p.ease?.toFixed(1) ?? "—"} ·
-              Cost {p.cost ?? "—"}
+            <p className="mine">
+              <ScoreChip label="Taste" score={p.taste} />
+              <ScoreChip label="Ease" score={p.ease} />
+              <b className="tone tone-none">Cost {p.cost ?? "—"}</b>
             </p>
             <strong>
               {p.pointsEarned} {p.pointsEarned === 1 ? "point" : "points"}{" "}

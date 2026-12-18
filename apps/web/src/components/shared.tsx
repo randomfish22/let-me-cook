@@ -7,6 +7,7 @@ import { z } from "zod";
 import { Combo } from "./combo";
 import { WantButton } from "./wantToCook";
 import { FOLLOW } from "../lib/labels";
+import { toneClass, toneWords } from "../lib/scoreTone";
 import {
   DIETARY_LABELS,
   Page,
@@ -186,17 +187,31 @@ export function Attribution({ r }: { r: RecipeSummary }) {
   );
 }
 /** `showMine` off hides the "You 7.2" chips, for cards that show your ratings separately. */
+/** A score chip colored by range (green / yellow / red). */
+export function ScoreChip({ label, score, suffix }: { label?: string; score: number | null | undefined; suffix?: ReactNode }) {
+  return (
+    <b className={toneClass(score)} title={`${label ?? "Score"}: ${toneWords(score)}`}>
+      {label && label + " "}
+      {score != null ? score.toFixed(1) : "—"}
+      {suffix}
+    </b>
+  );
+}
 export function Scores({ r, showMine = true }: { r: RecipeSummary; showMine?: boolean }) {
   return (
     <div className="scores">
-      {r.overall != null && <strong>Overall {r.overall.toFixed(1)}</strong>}
+      {r.overall != null && (
+        <strong className={toneClass(r.overall)} title={`Overall: ${toneWords(r.overall)}`}>
+          Overall {r.overall.toFixed(1)}
+        </strong>
+      )}
       {(["taste", "ease"] as const).map((k) => (
-        <span key={k} title={r[k].label}>
+        <span key={k} className={toneClass(r[k].score)} title={`${r[k].label} · ${toneWords(r[k].score)}`}>
           {k} <b>{r[k].score?.toFixed(1) ?? r[k].label}</b>
           {showMine && r[k].mine != null && <small> · you {r[k].mine!.toFixed(1)}</small>}
         </span>
       ))}
-      <span>
+      <span className="cost">
         Cost <b>{r.cost ?? "—"}</b>
       </span>
       <span className="rating-count">

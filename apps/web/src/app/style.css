@@ -202,11 +202,7 @@ strong {
   padding: 6px 10px;
   border-radius: 10px;
 }
-.scores span:nth-of-type(2) {
-  background: #fce3cb;
-  color: #813810;
-}
-.scores span:last-child {
+.scores span.cost {
   background: #efeae0;
   color: var(--ink);
 }
@@ -507,8 +503,6 @@ button.avatar-pick {
   font-size: 0.84rem;
 }
 .mine b {
-  background: #fce3cb;
-  color: #813810;
   padding: 4px 9px;
   border-radius: 10px;
 }
@@ -929,4 +923,45 @@ form button.submit {
 article > .scores + .want {
   margin-top: 12px;
   align-self: flex-start;
+}
+
+/* Score colors by range (lib/scoreTone.ts): green 6.7+, yellow 3.4-6.6, red below 3.4. */
+.tone {
+  border-radius: 10px;
+}
+b.tone {
+  padding: 4px 9px;
+  display: inline-block;
+}
+.tone-good,
+.scores span.tone-good {
+  background: #e1ecda;
+  color: #244e36;
+}
+.tone-mid,
+.scores span.tone-mid {
+  background: #fbefc4;
+  color: #6b4a00;
+}
+.tone-low,
+.scores span.tone-low {
+  background: #f9dcd3;
+  color: #8f2a12;
+}
+.tone-none,
+.scores span.tone-none {
+  background: #efeae0;
+  color: var(--ink);
+}
+.scores strong.tone-good {
+  background: var(--green);
+  color: white;
+}
+.scores strong.tone-mid {
+  background: #8a5f00;
+  color: white;
+}
+.scores strong.tone-low {
+  background: var(--red);
+  color: white;
 }

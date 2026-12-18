@@ -9,6 +9,7 @@ import {
   useTask,
   cuisines,
   Card,
+  ScoreChip,
 } from "../../../components/shared";
 import { api } from "../../../lib/api";
 import { Combo } from "../../../components/combo";
@@ -123,9 +124,7 @@ export default function Profile() {
                 page.items.length ? (
                   page.items.map((item) => (
                     <div className="rank" key={item.recipe.id}>
-                      <b>
-                        #{item.rank + 1} · {item.score.toFixed(1)}
-                      </b>
+                      <ScoreChip label={`#${item.rank + 1} ·`} score={item.score} />
                       <Card r={item.recipe} />
                     </div>
                   ))
