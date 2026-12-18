@@ -147,3 +147,39 @@ describe("privacy and removed recipes", () => {
     expect(ranks.items.map((i: { recipe: { id: string } }) => i.recipe.id)).not.toContain(r.id);
   });
 });
+
+describe("search text", () => {
+  it("finds recipes by ingredient and cuisine name, and treats % literally", async () => {
+    const author = await makeUser(db);
+    const created = await recipeHandlers(ctx).create(
+      post(author.id, {
+        title: "Weeknight stew",
+        cuisine: "Middle Eastern",
+        ingredients: [
+          { raw: "2 cups chickpeas", quantity: 2, unit: "cup", name: "chickpeas", note: null },
+          { raw: "1 onion", quantity: 1, unit: null, name: "onion", note: null },
+        ],
+        steps: ["Simmer the chickpeas", "Serve hot"],
+      }),
+    );
+    const { id } = await created.json();
+    const ids = async (qs: string) => Page.parse(await (await recipeHandlers(ctx).list(get(`/r?${qs}`))).json()).items.map((i) => i.id);
+    expect(await ids("q=chickpea")).toContain(id);
+    expect(await ids("q=middle%20eastern")).toContain(id);
+    expect(await ids("cuisine=middle-eastern")).toContain(id);
+    expect(await ids("cuisine=Middle%20Eastern")).toContain(id);
+    expect(await ids("q=%25")).not.toContain(id);
+  });
+});
+
+describe("built-in lists", () => {
+  it("concurrent first visits create exactly one Want to cook and one Cooked", async () => {
+    const { ensureBuiltInLists } = await import("../src/db/builtInLists.js");
+    const u = await makeUser(db);
+    const results = await Promise.all([1, 2, 3, 4].map(() => ensureBuiltInLists(db, u.id)));
+    const lists = await db.select().from(t.userLists).where(eq(t.userLists.userId, u.id));
+    expect(lists.filter((l) => l.kind === "want_to_cook")).toHaveLength(1);
+    expect(lists.filter((l) => l.kind === "cooked")).toHaveLength(1);
+    expect(new Set(results.map((r) => r.cooked)).size).toBe(1);
+  });
+});

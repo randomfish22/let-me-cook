@@ -71,6 +71,12 @@ describe("moderation", () => {
     const [r] = await db.select().from(t.recipes).where(eq(t.recipes.id, recipe.id));
     expect(r!.status).toBe("removed");
 
+    // A second report on the same recipe doesn't take the points again.
+    const rep2 = await (await moderationHandlers(ctx).report(req(reporter.id, { targetType: "recipe", targetId: recipe.id, reason: "spam" }))).json();
+    const res2 = await (await moderationHandlers(ctx).resolve(req(mod.id, { action: "remove" }), rep2.id)).json();
+    expect(res2.reversedPoints).toBe(0);
+    expect((await db.select().from(t.pointsLedger).where(eq(t.pointsLedger.userId, author.id))).reduce((n, x) => n + x.delta, 0)).toBe(0);
+
     // The removed recipe can't be rated, and the domain can't be imported.
     expect((await ratingHandlers(ctx).start(req(rater.id, { recipeId: recipe.id }))).status).toBe(404);
     const imp = await (await importHandlers(ctx).create(req(reporter.id, { url: "https://stolen.example/x" }))).json();

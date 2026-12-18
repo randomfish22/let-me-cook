@@ -1,5 +1,5 @@
 import { reverseDeltas } from "@letmecook/core";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { drizzleRatingRepo } from "../db/ratingRepo.js";
 import { recomputeRecipeScores } from "../db/ratingRepo.js";
@@ -30,7 +30,13 @@ async function requireModerator(ctx: ApiContext, req: Request): Promise<string> 
  * (PLAN.md 6.5). The recipe is hidden, not deleted, so history stays auditable.
  */
 export async function removeRecipe(ctx: ApiContext, recipeId: string): Promise<{ reversed: number }> {
-  await ctx.db.update(t.recipes).set({ status: "removed" }).where(eq(t.recipes.id, recipeId));
+  // Only the first removal reverses points; a second report on the same recipe must not take them twice.
+  const changed = await ctx.db
+    .update(t.recipes)
+    .set({ status: "removed" })
+    .where(and(eq(t.recipes.id, recipeId), ne(t.recipes.status, "removed")))
+    .returning({ id: t.recipes.id });
+  if (!changed.length) return { reversed: 0 };
   const ratings = await ctx.db.select({ id: t.userRatings.id }).from(t.userRatings).where(eq(t.userRatings.recipeId, recipeId));
   const ratingIds = ratings.map((r) => r.id);
   const rows = await ctx.db
@@ -39,7 +45,9 @@ export async function removeRecipe(ctx: ApiContext, recipeId: string): Promise<{
     .where(
       or(
         and(eq(t.pointsLedger.reason, "published_recipe"), eq(t.pointsLedger.refId, recipeId)),
-        ratingIds.length ? and(eq(t.pointsLedger.reason, "recipe_rated"), inArray(t.pointsLedger.refId, ratingIds)) : undefined,
+        ratingIds.length
+          ? and(inArray(t.pointsLedger.reason, ["recipe_rated", "rating_changed"]), inArray(t.pointsLedger.refId, ratingIds))
+          : undefined,
       ),
     );
   const deltas = reverseDeltas(

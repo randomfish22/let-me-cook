@@ -90,6 +90,8 @@ export const RecipeDetail = RecipeSummary.extend({
   myRating: z
     .object({ tasteBucket: Bucket, taste: z.number(), ease: z.number(), cost: z.string() })
     .nullable(),
+  /** True when the viewer wrote or imported this recipe and may edit it. */
+  canEdit: z.boolean().default(false),
 });
 
 export const RecipeInput = z.object({

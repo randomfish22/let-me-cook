@@ -185,14 +185,19 @@ export const rankingEvents = pgTable("ranking_events", {
   createdAt: createdAt(),
 });
 
-export const userLists = pgTable("user_lists", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  kind: listKind("kind").notNull().default("custom"),
-  privacy: privacy("privacy").notNull().default("public"),
-  createdAt: createdAt(),
-});
+export const userLists = pgTable(
+  "user_lists",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: listKind("kind").notNull().default("custom"),
+    privacy: privacy("privacy").notNull().default("public"),
+    createdAt: createdAt(),
+  },
+  // One Want to cook and one Cooked per user, even when two first visits race.
+  (t) => [uniqueIndex("user_lists_builtin_idx").on(t.userId, t.kind).where(sql`${t.kind} <> 'custom'`)],
+);
 
 export const listItems = pgTable(
   "list_items",

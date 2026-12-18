@@ -23,7 +23,7 @@ const req = (url: string, user?: string, method = "GET", data?: unknown) =>
 const points = async (id: string) => (await db.select().from(t.profilesStats).where(eq(t.profilesStats.userId, id)))[0]?.points ?? 0;
 
 describe("social", () => {
-  it("follow pays once per pair, unfollow takes it back, re-follow pays nothing", async () => {
+  it("follow pays once per pair, unfollow takes it back, re-follow pays again, cycles can't farm", async () => {
     const a = await makeUser(db);
     const b = await makeUser(db);
     const h = socialHandlers(ctx);
@@ -35,7 +35,13 @@ describe("social", () => {
     await h.unfollow(req("/x", a.id, "DELETE"), b.id);
     expect(await points(b.id)).toBe(before);
     await h.follow(req("/x", a.id, "POST"), b.id);
-    expect(await points(b.id)).toBe(before);
+    // A current follower is always worth 8, however many times they left and came back.
+    expect(await points(b.id)).toBe(before + 8);
+    for (let i = 0; i < 3; i++) {
+      await h.unfollow(req("/x", a.id, "DELETE"), b.id);
+      await h.follow(req("/x", a.id, "POST"), b.id);
+    }
+    expect(await points(b.id)).toBe(before + 8);
   });
 
   it("blocks self-follow and unknown users", async () => {

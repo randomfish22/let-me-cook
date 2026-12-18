@@ -107,12 +107,19 @@ export const socialHandlers = (ctx: ApiContext) => ({
       if (!target) throw new HttpError(404, "not_found", "User not found");
       const [inserted] = await ctx.db.insert(t.follows).values({ followerId: me, followeeId: targetId }).onConflictDoNothing().returning({ id: t.follows.id });
       if (inserted) {
-        // One payout per pair. A re-follow after an unfollow finds a prior ledger row and pays nothing.
-        const [prior] = await ctx.db
-          .select({ id: t.pointsLedger.id })
+        // One standing payout per pair. Unfollowing takes the points back, so a re-follow pays
+        // again; follow/unfollow cycles net to zero and can't be farmed.
+        const [net] = await ctx.db
+          .select({ n: sql<number>`coalesce(sum(${t.pointsLedger.delta}), 0)::int` })
           .from(t.pointsLedger)
-          .where(and(eq(t.pointsLedger.userId, targetId), eq(t.pointsLedger.reason, "new_follower"), eq(t.pointsLedger.refId, pairKey(me, targetId))));
-        const deltas = onFollow({ followerId: me, followeeId: targetId, followId: pairKey(me, targetId), alreadyPaid: !!prior });
+          .where(
+            and(
+              eq(t.pointsLedger.userId, targetId),
+              inArray(t.pointsLedger.reason, ["new_follower", "follower_withdrawn"]),
+              eq(t.pointsLedger.refId, pairKey(me, targetId)),
+            ),
+          );
+        const deltas = onFollow({ followerId: me, followeeId: targetId, followId: pairKey(me, targetId), alreadyPaid: (net?.n ?? 0) > 0 });
         await drizzleRatingRepo(ctx.db).appendLedger(deltas);
       }
       return json({ following: true });

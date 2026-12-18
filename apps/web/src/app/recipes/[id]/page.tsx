@@ -94,7 +94,7 @@ export default function Recipe() {
                   + Add to list
                 </button>
               )}
-              {data && (
+              {r.canEdit && (
                 <a className="edit-link" href={path + "/edit"}>
                   Edit recipe
                 </a>

@@ -9,7 +9,7 @@ All paths below use `/api/v1`. These are proposals only.
 | GET /recipes/options | None | { cuisines: [{name, slug}], mealTypes: string[] } | Replace the short seeded filter choices and include newly published cuisines. |
 | GET /users/:handle/rankings | dimension=cost and optional cuisine | Page({ recipe: RecipeSummary, cost: dollar signs }) | Support the planned profile cost view without exposing a numeric cost. Currently only Taste and Ease appear. |
 | GET /reports/reasons | None | { items: [{value, label}] } | The handler enforces five values despite the handoff describing free text. UI offers those five plus optional details. |
-| GET /recipes/:id | Session cookie | RecipeDetail plus canEdit | Restrict the Edit link to authors and importers. Currently signed-in users can open the editor and PATCH enforces ownership. |
+| GET /recipes/:id | Session cookie | RecipeDetail plus canEdit | Done 2026-12-18: the recipe page shows Edit only when canEdit is true. |
 | PATCH /recipes/:id | Partial RecipeInput including cuisine | { id } with cuisine persisted | The handler ignores cuisine. It is read-only in the edit form. |
 | GET /recipes | sort=trending with existing filters and cursor | Page(RecipeSummary) in trending order | Browse falls through to newest order. Unfiltered trending uses /discover/trending. Filtered searches disclose the fallback. |
 | GET /ratings/draft | recipeId and optional rerank dimension | RatingStep or null | Resume a session across tabs or devices. The UI caches the latest server step in session storage scoped by user, recipe and mode. |

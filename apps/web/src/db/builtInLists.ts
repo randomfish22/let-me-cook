@@ -25,8 +25,14 @@ export async function ensureBuiltInLists(db: Tx, userId: string): Promise<Record
       const [row] = await db
         .insert(t.userLists)
         .values({ userId, name: d.name, kind: d.kind, ...(d.kind === "cooked" ? { privacy } : {}) })
+        .onConflictDoNothing()
         .returning({ id: t.userLists.id });
-      ids[d.kind] = row!.id;
+      if (row) ids[d.kind] = row.id;
+      else {
+        // Another request created it first: use that one.
+        const [other] = await db.select({ id: t.userLists.id }).from(t.userLists).where(and(eq(t.userLists.userId, userId), eq(t.userLists.kind, d.kind)));
+        ids[d.kind] = other!.id;
+      }
     }
   }
   return ids as Record<"want_to_cook" | "cooked", string>;

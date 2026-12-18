@@ -84,8 +84,21 @@ export const recipeHandlers = (ctx: ApiContext) => ({
     handle(async () => {
       const q = query(req, RecipeQuery);
       const conds = [ne(t.recipes.status, "removed"), eq(t.recipes.status, "published")];
-      if (q.q) conds.push(or(ilike(t.recipes.title, `%${q.q}%`), sql`${t.recipes.tags} @> ARRAY[${q.q.toLowerCase()}]::text[]`)!);
-      if (q.cuisine) conds.push(sql`${t.recipes.cuisineId} = (select id from ${t.cuisines} where slug = ${q.cuisine})`);
+      if (q.q) {
+        // Search box promises "a dish, an ingredient, or a cuisine": match all three, plus tags.
+        // Escape LIKE wildcards so "50%" or "_" are searched literally.
+        const term = `%${q.q.trim().replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+        conds.push(
+          or(
+            ilike(t.recipes.title, term),
+            sql`${t.recipes.tags} @> ARRAY[${q.q.trim().toLowerCase()}]::text[]`,
+            sql`exists (select 1 from jsonb_array_elements(${t.recipes.ingredients}) i where i->>'name' ilike ${term} or i->>'raw' ilike ${term})`,
+            sql`${t.recipes.cuisineId} in (select id from ${t.cuisines} where name ilike ${term})`,
+          )!,
+        );
+      }
+      // Accept a slug ("middle-eastern") or a name in any case ("Middle Eastern").
+      if (q.cuisine) conds.push(sql`${t.recipes.cuisineId} in (select id from ${t.cuisines} where slug = ${q.cuisine} or lower(name) = lower(${q.cuisine}))`);
       if (q.mealType) conds.push(eq(t.recipes.mealType, q.mealType));
       if (q.dietary?.length) conds.push(sql`${t.recipes.dietary} @> ARRAY[${sql.join(q.dietary.map((d) => sql`${d}`), sql`, `)}]::text[]`);
       if (q.maxTotalMin) conds.push(sql`coalesce(${t.recipes.prepMin},0) + coalesce(${t.recipes.cookMin},0) <= ${q.maxTotalMin}`);
@@ -191,6 +204,7 @@ export const recipeHandlers = (ctx: ApiContext) => ({
         stepPhotos: row.stepPhotos,
         attribution: row.sourceSite ? `Original recipe at ${row.sourceSite}` : null,
         myRating,
+        canEdit: !!userId && (row.authorId === userId || row.importedBy === userId),
       });
     }),
 
