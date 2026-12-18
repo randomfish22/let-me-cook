@@ -73,15 +73,50 @@ export function useWantToCook() {
   };
 }
 
+/** A small pot with steam rising, for recipes you have cooked. */
+export function SteamingPot() {
+  return (
+    <svg
+      className="pot-icon"
+      viewBox="0 0 24 24"
+      width="1.1em"
+      height="1.1em"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M8 2.5c-.8 1 .8 2 0 3M12 2c-.8 1 .8 2 0 3M16 2.5c-.8 1 .8 2 0 3" />
+      <path d="M3 10h18M2 10h1m18 0h1" />
+      <path d="M4 10v7a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4v-7" />
+      <path d="M9.5 8h5" />
+    </svg>
+  );
+}
+
 export function WantButton({
   recipeId,
   big = false,
+  cooked = false,
 }: {
   recipeId: string;
   big?: boolean;
+  /** Rated recipes are cooked: show a Cooked badge instead of the button. */
+  cooked?: boolean;
 }) {
   const want = useWantToCook();
   const [error, setError] = useState(false);
+  if (cooked)
+    return (
+      <span
+        className={"want cooked" + (big ? " big" : "")}
+        title="You rated this, so it’s on your Cooked list"
+      >
+        <SteamingPot /> Cooked
+      </span>
+    );
   if (!want.ready) return null;
   const on = want.has(recipeId);
   return (

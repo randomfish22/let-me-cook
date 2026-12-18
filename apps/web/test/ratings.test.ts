@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LedgerDelta, RankedDimension, RankedList, RecipeInfo, rating } from "@letmecook/core";
-import { answerRating, startRating, NotFoundError, type RatingRepo } from "../src/services/ratings.js";
+import { answerRating, startRating, startRerank, NotFoundError, type RatingRepo } from "../src/services/ratings.js";
 
 function memoryRepo(recipes: Record<string, RecipeInfo>) {
   const lists = new Map<string, RankedList>();
@@ -60,6 +60,25 @@ describe("rating service", () => {
     await answerRating(repo, "u1", id, { type: "cost", level: 1 });
     await expect(answerRating(repo, "u1", id, { type: "cost", level: 1 })).rejects.toBeInstanceOf(NotFoundError);
     expect(ledger).toHaveLength(2);
+  });
+
+  it("full rerank runs taste, ease and cost again without paying new points", async () => {
+    const { repo, ledger, lists } = memoryRepo(recipes);
+    let s = await startRating(repo, "u1", "r1");
+    s = await answerRating(repo, "u1", s.sessionId, { type: "bucket", bucket: "loved" });
+    s = await answerRating(repo, "u1", s.sessionId, { type: "bucket", bucket: "easy" });
+    await answerRating(repo, "u1", s.sessionId, { type: "cost", level: 2 });
+    const paid = ledger.length;
+    s = await startRerank(repo, "u1", "r1");
+    expect(s.prompt.type).toBe("bucket");
+    s = await answerRating(repo, "u1", s.sessionId, { type: "bucket", bucket: "fine" });
+    s = await answerRating(repo, "u1", s.sessionId, { type: "bucket", bucket: "hard" });
+    expect(s.prompt.type).toBe("cost");
+    s = await answerRating(repo, "u1", s.sessionId, { type: "cost", level: 4 });
+    expect(s.prompt.type).toBe("complete");
+    expect(ledger).toHaveLength(paid);
+    expect(lists.get("u1:taste")).toEqual([{ bucket: "fine", recipeIds: ["r1"] }]);
+    expect(lists.get("u1:ease")).toEqual([{ bucket: "hard", recipeIds: ["r1"] }]);
   });
 
   it("404s for unknown recipes", async () => {

@@ -185,7 +185,8 @@ export const RatingStep = z.object({
   progress: z.object({ done: z.number().int(), total: z.number().int() }),
   prompt: RatingPrompt,
 });
-export const RerankRequest = z.object({ dimension: RankedDimension });
+/** Leave out dimension to re-rank the whole rating (taste, ease and cost). */
+export const RerankRequest = z.object({ dimension: RankedDimension.optional() });
 
 // ---- profiles, follows, lists ----
 export const RankedEntry = z.object({

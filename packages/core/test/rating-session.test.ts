@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { rating, type RankedList } from "../src/index.js";
 
-const { startRating, startRerank, answer, currentPrompt, isComplete, result, progress } = rating;
+const { startRating, startRerank, startFullRerank, answer, currentPrompt, isComplete, result, progress } = rating;
 
 describe("rating session", () => {
   it("walks taste -> ease -> cost -> complete", () => {
@@ -60,6 +60,32 @@ describe("rating session", () => {
     expect(r.priceLevel).toBeNull();
     expect(r.lists.taste!.map((x) => x.recipeIds[0])).toEqual(["r1", "a"]);
     expect(r.lists.ease).toBeUndefined();
+  });
+
+  it("full rerank re-runs taste, ease and cost", () => {
+    const tasteList: RankedList = [
+      { bucket: "loved", recipeIds: ["r1"] },
+      { bucket: "fine", recipeIds: ["a"] },
+    ];
+    const easeList: RankedList = [{ bucket: "easy", recipeIds: ["r1"] }];
+    let s = startFullRerank({ recipeId: "r1", tasteList, easeList });
+    expect(s.mode).toBe("rerank");
+    expect(progress(s)).toEqual({ done: 0, total: 3 });
+    s = answer(s, { type: "bucket", bucket: "fine" });
+    s = answer(s, { type: "compare", answer: "worse" });
+    s = answer(s, { type: "bucket", bucket: "hard" });
+    expect(currentPrompt(s).type).toBe("cost");
+    s = answer(s, { type: "cost", level: 2 });
+    expect(isComplete(s)).toBe(true);
+    const r = result(s);
+    expect(r.lists.taste!.flatMap((x) => x.recipeIds)).toEqual(["a", "r1"]);
+    expect(r.lists.ease).toEqual([{ bucket: "hard", recipeIds: ["r1"] }]);
+    expect(r.priceLevel).toBe(2);
+    expect(r.tasteBucket).toBe("fine");
+  });
+
+  it("full rerank refuses an unrated recipe", () => {
+    expect(() => startFullRerank({ recipeId: "r1", tasteList: [], easeList: [] })).toThrow();
   });
 
   it("is serializable between requests", () => {

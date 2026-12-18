@@ -30,10 +30,11 @@ export default function Rate() {
 function Wizard({ recipe, user }: { recipe: RecipeSummary; user: string }) {
   const [step, set] = useState<z.infer<typeof RatingStep>>(),
     t = useTask();
-  const dimension = RankedDimension.safeParse(
-    new URLSearchParams(location.search).get("dimension"),
-  ).data;
-  const key = ["rating", user, recipe.id, dimension].join(":");
+  const query = new URLSearchParams(location.search);
+  const dimension = RankedDimension.safeParse(query.get("dimension")).data;
+  // ?rerank=1 re-ranks the whole rating: taste, ease and cost again.
+  const rerank = !!dimension || query.get("rerank") === "1";
+  const key = ["rating", user, recipe.id, dimension ?? (rerank ? "all" : "")].join(":");
   function update(s: z.infer<typeof RatingStep>) {
     set(s);
     if (s.prompt.type === "complete") sessionStorage.removeItem(key);
@@ -42,10 +43,12 @@ function Wizard({ recipe, user }: { recipe: RecipeSummary; user: string }) {
   function begin() {
     t.run(async () => {
       update(
-        dimension
-          ? await api("/ratings/" + recipe.id + "/rerank", RatingStep, {
-              dimension,
-            })
+        rerank
+          ? await api(
+              "/ratings/" + recipe.id + "/rerank",
+              RatingStep,
+              dimension ? { dimension } : {},
+            )
           : await api("/ratings/start", RatingStep, { recipeId: recipe.id }),
       );
     });

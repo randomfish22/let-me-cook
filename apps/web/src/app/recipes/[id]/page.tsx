@@ -42,7 +42,10 @@ export default function Recipe() {
                 .filter(Boolean)
                 .join(" · ")}
             </div>
-            <h1>{r.title}</h1>
+            <div className="title-row">
+              <h1>{r.title}</h1>
+              <WantButton recipeId={id} big cooked={!!r.myRating} />
+            </div>
             {r.photos.length > 0 && (
               <div className="gallery" aria-label="Photos">
                 {r.photos.map((p, n) => (
@@ -72,36 +75,16 @@ export default function Recipe() {
                 {r.myRating.ease.toFixed(1)} · {r.myRating.cost}
               </p>
             )}
-            <div className="row">
+            <div className="row actions">
               {r.myRating ? (
-                <>
-                  {["Taste", "Ease"].map((d) => (
-                    <a
-                      key={d}
-                      className="btn"
-                      href={path + "/rate?dimension=" + d.toLowerCase()}
-                    >
-                      Re-rank {d}
-                    </a>
-                  ))}
-                  <button
-                    onClick={() =>
-                      confirm("Remove your rating and its points?") &&
-                      t.run(async () => {
-                        await api("/ratings/" + id, ok, undefined, "DELETE");
-                        refresh();
-                      })
-                    }
-                  >
-                    Remove my rating
-                  </button>
-                </>
+                <a className="btn" href={path + "/rate?rerank=1"}>
+                  Rerank
+                </a>
               ) : (
                 <a className="btn" href={path + "/rate"}>
                   Rate it
                 </a>
               )}
-              <WantButton recipeId={id} big />
               {data && (
                 <button
                   className="quiet"
@@ -111,8 +94,28 @@ export default function Recipe() {
                   + Add to list
                 </button>
               )}
-              {data && <a href={path + "/edit"}>Edit recipe</a>}
+              {data && (
+                <a className="edit-link" href={path + "/edit"}>
+                  Edit recipe
+                </a>
+              )}
             </div>
+            {r.myRating && (
+              <button
+                type="button"
+                className="link-button"
+                disabled={t.busy}
+                onClick={() =>
+                  confirm("Remove your rating and its points?") &&
+                  t.run(async () => {
+                    await api("/ratings/" + id, ok, undefined, "DELETE");
+                    refresh();
+                  })
+                }
+              >
+                Remove ranking
+              </button>
+            )}
             {open && (
               <Load path="/lists" schema={Page(ListSummary)}>
                 {(page, refreshLists) => {

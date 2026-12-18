@@ -59,9 +59,14 @@ export async function startRating(repo: RatingRepo, userId: string, recipeId: st
   return view(sessionId, session);
 }
 
-export async function startRerank(repo: RatingRepo, userId: string, recipeId: string, dimension: RankedDimension): Promise<StepOut> {
-  const list = await repo.loadList(userId, dimension);
-  const session = rating.startRerank({ recipeId, dimension, list });
+export async function startRerank(repo: RatingRepo, userId: string, recipeId: string, dimension?: RankedDimension): Promise<StepOut> {
+  let session: rating.RatingSession;
+  if (dimension) {
+    session = rating.startRerank({ recipeId, dimension, list: await repo.loadList(userId, dimension) });
+  } else {
+    const [tasteList, easeList] = await Promise.all([repo.loadList(userId, "taste"), repo.loadList(userId, "ease")]);
+    session = rating.startFullRerank({ recipeId, tasteList, easeList });
+  }
   return view(await repo.saveSession(userId, session), session);
 }
 

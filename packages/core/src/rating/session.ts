@@ -134,6 +134,32 @@ export function startRerank(input: {
   };
 }
 
+/**
+ * Re-rank the whole rating: remove the recipe from both lists and run taste,
+ * ease and cost again. Earns no new points (mode "rerank").
+ */
+export function startFullRerank(input: {
+  recipeId: string;
+  tasteList: RankedList;
+  easeList: RankedList;
+}): RatingSession {
+  const { recipeId, tasteList, easeList } = input;
+  if (!contains(tasteList, recipeId) && !contains(easeList, recipeId)) {
+    throw new RatingError("Recipe is not rated yet; rate it first");
+  }
+  return {
+    mode: "rerank",
+    recipeId,
+    queue: ["ease"],
+    phase: { kind: "bucket", dimension: "taste" },
+    lists: { taste: removeRecipe(tasteList, recipeId), ease: removeRecipe(easeList, recipeId) },
+    buckets: {},
+    comparisons: {},
+    priceLevel: null,
+    askCost: true,
+  };
+}
+
 export function currentPrompt(session: RatingSession): Prompt {
   const { phase } = session;
   switch (phase.kind) {
@@ -227,7 +253,7 @@ export function result(session: RatingSession): RatingResult {
 
 /** Progress for a UI progress bar: which of the three criteria are done. */
 export function progress(session: RatingSession): { done: number; total: number } {
-  const total = session.mode === "rate" ? 3 : 1;
+  const total = session.askCost ? 3 : 1;
   const ranked = Object.keys(session.comparisons).length;
   return { done: ranked + (session.priceLevel !== null ? 1 : 0), total };
 }

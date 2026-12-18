@@ -786,3 +786,54 @@ button.want.big {
   min-width: 48px;
   color: var(--green);
 }
+
+/* Recipe page: title with Want to cook / Cooked on the right, actions on the left */
+.title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.title-row h1 {
+  margin-bottom: 0;
+}
+.title-row .want {
+  flex-shrink: 0;
+  margin-top: 6px;
+}
+.row.actions {
+  justify-content: flex-start;
+  margin-bottom: 6px;
+}
+.row.actions .edit-link {
+  margin-left: auto;
+}
+.want.cooked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #9cc7a4;
+  background: #e6f4e8;
+  color: #1f5a2b;
+  border-radius: 30px;
+  font-size: 0.88rem;
+  padding: 7px 13px;
+}
+.want.cooked.big {
+  font-size: 1rem;
+  padding: 11px 18px;
+}
+button.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  margin: 0 0 18px;
+  color: var(--muted, #6b6b6b);
+  font-size: 0.86rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+button.link-button:hover {
+  color: var(--red);
+}
