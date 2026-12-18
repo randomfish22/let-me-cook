@@ -72,7 +72,7 @@ export function Header() {
             <a
               key={s.url}
               aria-current={current === s.name ? "page" : undefined}
-              href={s.auth && !signedIn ? "/signin" : s.url}
+              href={s.auth && !signedIn ? "/signin?next=" + encodeURIComponent(s.url) : s.url}
             >
               {s.name}
             </a>
@@ -233,7 +233,7 @@ export function Card({
       </h3>
       <Attribution r={r} />
       <Scores r={r} />
-      {want && <WantButton recipeId={r.id} />}
+      {want && <WantButton recipeId={r.id} cooked={r.taste.mine != null} />}
       {children}
     </article>
   );

@@ -1,5 +1,6 @@
 import { ApiError, API_VERSION } from "@letmecook/contract";
 import { z } from "zod";
+import { signinHref } from "./signinReturn";
 export class Failure extends Error {
   constructor(
     message: string,
@@ -23,7 +24,7 @@ export async function api<S extends z.ZodTypeAny>(
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  if (res.status === 401) location.assign("/signin");
+  if (res.status === 401) location.assign(signinHref());
   const data = res.status === 204 ? { ok: true } : await res.json();
   if (!res.ok) {
     const parsed = ApiError.safeParse(data);

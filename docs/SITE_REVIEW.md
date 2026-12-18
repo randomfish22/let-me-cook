@@ -65,6 +65,31 @@ Old addresses (/recipes, /import, /recipes/new, /lists, /me/progress) now redire
 22. **Report flow.** It sits open-ended on every recipe. Move it into a "…" menu.
 23. **Empty Friends' picks.** Suggest a few cooks to follow (by taste match) instead of only text.
 
+## Logic review, 2026-12-18
+
+Fixed on `feat/four-section-nav`, each with a test:
+
+- **Taste/Ease showed "New" on rated recipes.** Scores were hidden until 3 people rated. They now show from the first rating. The stored score is Bayesian-shrunk (5 virtual ratings at the site average), so one rating can't jump a recipe to the top. Cards and the recipe page also show your own score ("you 10.0"), and cards show Cooked instead of Want to cook once you've rated.
+- **Rated recipes missing from Search by Tasty/Easy.** Same cause: a hidden score couldn't be ranked, so the recipe was dropped. Recipes with no ratings now come after the scored ones instead of vanishing. Ties go to the recipe with more ratings.
+- **Stale community scores.** Rating a new recipe re-spaces your whole list (e.g. a new #1 pushes the old #1 down), but only the new recipe was rescored. Every recipe whose score moved is now rescored, on rating and on withdrawing. Run `pnpm db:rescore` in apps/web once to fix existing data.
+- **Two tabs could lose a rating.** A rating started before another one finished saved its old copy of your list, dropping the other recipe from your rankings. It now asks you to start again.
+- **Privacy.** Cooks with "Only me" ratings showed up in their followers' feed and Friends' picks. Now they don't.
+- **Removed recipes** still appeared in lists, profile rankings, the feed and For you. Now they don't. A second takedown of the same recipe no longer reverses its points twice, and takedowns also reverse rating-change adjustments.
+- **Re-follow paid nothing.** Unfollow takes the 8 points back, so a re-follow left the cook with a follower worth 0. Now a current follower is always worth 8; follow/unfollow cycles can't farm.
+- **Search text** only matched titles, though the box promises dishes, ingredients and cuisines. It now matches ingredients and cuisine names too, and `%` or `_` are searched literally. The cuisine filter accepts names like "Middle Eastern" as well as slugs.
+- **Duplicate Want to cook/Cooked lists** on racing first visits: a unique index prevents it, and the migration merges existing duplicates.
+- **Import race:** two drafts of the same page crashed on the second save; it now points to the first recipe.
+- **Edit recipe** shows only to the author or importer (P1 item 2 above).
+- **Sign-in returns you to where you were** (P1 item 3 above), for Google, email links and expired sessions. Only same-site paths are accepted.
+
+Still open (not changed in this pass):
+
+- **Search scans the newest 500 recipes** and ranks them in memory. Fine now; past a few hundred recipes it needs SQL-side sorting on `recipe_scores` and real cursors.
+- **Taste match on a profile** is shown even when that cook's ratings are private. It reveals only a percentage, but a strict reading of "Only me" would hide it.
+- **Removed recipes stay in raters' ranked lists** (hidden from view). They still occupy a slot, so neighbours' scores are spaced as if they were there. Removing them from lists on takedown would rescore cleanly but changes people's lists without asking.
+- **Want to cook accepts recipes you've already rated** through the API. The UI no longer offers it.
+- **Feed rank text** ("ranked X #3 in Taste") uses today's rank, not the rank at the time.
+
 ## Data and algorithm notes
 
 - **Placeholders.** Seeded cooks use `@example.test` emails, and seeded imports come from `example.test`. Run `pnpm db:clear-placeholders` once you have enough real recipes. It removes the placeholder cooks and recipes and rescores your real recipes without the placeholder ratings. The app itself never deletes recipes.

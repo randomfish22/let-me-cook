@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, created, ok } from "../src/lib/api";
 import { RatingStep } from "@letmecook/contract";
 
@@ -55,4 +55,12 @@ it("sends a single session answer and validates the returned step", async () => 
     "/api/v1/ratings/answer",
     expect.objectContaining({ method: "POST", body: JSON.stringify(body) }),
   );
+});
+
+import { safeNext } from "../src/lib/signinReturn.js";
+describe("sign-in return path", () => {
+  it("keeps same-site paths and refuses anything that could leave the site", () => {
+    expect(safeNext("/recipes/abc/rate")).toBe("/recipes/abc/rate");
+    for (const bad of [null, "", "https://evil.example", "//evil.example", "/\\evil.example", "/signin?next=/x", "javascript:alert(1)"]) expect(safeNext(bad)).toBe("/");
+  });
 });

@@ -17,6 +17,7 @@ const recipeLd = (name: string, steps: string[]) =>
 const pages: Record<string, string> = {
   "https://blog.example/pasta": recipeLd("Blog Pasta", ["Preheat the oven to 350 degrees and grease a nine inch pan.", "Whisk the eggs and sugar until pale, then fold in the flour gently."]),
   "https://blog.example/plain": "<html>no recipe here</html>",
+  "https://blog.example/race": recipeLd("Race Soup", ["Bring the stock to a gentle simmer in a large heavy pot.", "Stir in the noodles and cook until tender, about eight minutes."]),
 };
 
 let db: Db;
@@ -62,6 +63,17 @@ describe("imports", () => {
     const ledger = await db.select().from(t.pointsLedger);
     expect(ledger.filter((l) => l.reason === "recipe_rated")).toHaveLength(0);
     expect(ledger.filter((l) => l.userId === rater.id)).toHaveLength(1);
+  });
+
+  it("two drafts of the same page: the second confirm points to the first recipe instead of crashing", async () => {
+    const [a, b] = [await makeUser(db), await makeUser(db)];
+    const da = await (await importHandlers(ctx).create(post("/i", a.id, { url: "https://blog.example/race" }))).json();
+    const dbb = await (await importHandlers(ctx).create(post("/i", b.id, { url: "https://blog.example/race" }))).json();
+    const first = await importHandlers(ctx).confirm(post("/c", a.id, { edits: { steps: ["Simmer stock gently for a while.", "Add noodles and cook them."] } }), da.id);
+    expect(first.status).toBe(201);
+    const second = await importHandlers(ctx).confirm(post("/c", b.id, {}), dbb.id);
+    expect(second.status).toBe(409);
+    expect((await second.json()).error.existingRecipeId).toBe((await first.json()).id);
   });
 
   it("routes the same URL to the existing recipe", async () => {

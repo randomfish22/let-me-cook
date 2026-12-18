@@ -1,6 +1,7 @@
 "use client";
 import { signIn } from "next-auth/react";
 import { useEffect, useRef, useState } from "react";
+import { takeNext } from "../../../lib/signinReturn";
 export default function Verify() {
   const started = useRef(false),
     [failed, set] = useState(false);
@@ -17,7 +18,7 @@ export default function Verify() {
     signIn("magic", { email, token, redirectTo: "/", redirect: false })
       .then((result) => {
         if (result?.error || !result?.ok) set(true);
-        else location.replace("/");
+        else location.replace(takeNext());
       })
       .catch(() => set(true));
   }, []);

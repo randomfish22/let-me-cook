@@ -10,12 +10,13 @@ import {
 } from "@letmecook/contract";
 import type { z } from "zod";
 import { api } from "../../../../lib/api";
+import { signinHref } from "../../../../lib/signinReturn";
 import { Load, useTask } from "../../../../components/shared";
 export default function Rate() {
   const { id } = useParams<{ id: string }>(),
     { data, status } = useSession();
   useEffect(() => {
-    if (status === "unauthenticated") location.replace("/signin");
+    if (status === "unauthenticated") location.replace(signinHref());
   }, [status]);
   return (
     <main className="narrow">

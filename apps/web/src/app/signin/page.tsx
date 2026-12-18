@@ -3,11 +3,16 @@ import { signIn, getProviders } from "next-auth/react";
 import { useState, useEffect } from "react";
 import { useTask } from "../../components/shared";
 import { api, ok } from "../../lib/api";
+import { rememberNext, safeNext } from "../../lib/signinReturn";
 export default function Signin() {
   const [google, enable] = useState(false),
     [sent, set] = useState(false),
-    t = useTask();
+    t = useTask(),
+    [next, setNext] = useState("/");
   useEffect(() => {
+    const n = safeNext(new URLSearchParams(location.search).get("next"));
+    setNext(n);
+    rememberNext(n);
     getProviders().then((p) => enable(!!p?.google));
   }, []);
   return (
@@ -39,7 +44,7 @@ export default function Signin() {
             {t.notice}
           </form>
           {google && (
-            <button onClick={() => signIn("google", { redirectTo: "/" })}>
+            <button onClick={() => signIn("google", { redirectTo: next })}>
               Continue with Google
             </button>
           )}

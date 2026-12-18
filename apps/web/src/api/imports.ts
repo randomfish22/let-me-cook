@@ -115,6 +115,9 @@ export const importHandlers = (ctx: ApiContext) => ({
       const contentHash = exactHash(merged.ingredients.map((i) => i.raw), steps);
       const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
       if (dupe) return json({ error: { code: "duplicate", message: "This exact recipe already exists", existingRecipeId: dupe.id } }, 409);
+      // Someone else may have saved the same page since this draft was made.
+      const [sameUrl] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.canonicalUrl, canonicalUrl(imp.url)));
+      if (sameUrl) return json({ error: { code: "duplicate", message: "This recipe was already imported", existingRecipeId: sameUrl.id } }, 409);
 
       // Near-verbatim copies are published but flagged for a human, never blocked.
       const others = await ctx.db.select({ steps: t.recipes.steps }).from(t.recipes).where(ne(t.recipes.status, "removed")).limit(2000);
