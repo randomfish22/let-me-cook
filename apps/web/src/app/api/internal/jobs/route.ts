@@ -10,7 +10,7 @@ function authorized(req: Request): boolean {
   return given.length === want.length && timingSafeEqual(Buffer.from(given), Buffer.from(want));
 }
 
-/** Called by Vercel Cron each minute (it sends `Authorization: Bearer $CRON_SECRET`). */
+/** Called by Vercel Cron (it sends `Authorization: Bearer $CRON_SECRET`): daily on Hobby, each minute on Pro with JOBS_MODE=queue. See docs/DEPLOY.md. */
 export async function GET(req: Request) {
   if (!authorized(req)) return Response.json({ error: { code: "unauthorized", message: "Not allowed" } }, { status: 401 });
   const db = getDb();
