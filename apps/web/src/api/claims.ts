@@ -7,6 +7,7 @@ import { lookup, resolveTxt } from "node:dns/promises";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import * as t from "../db/schema.js";
+import { cuisineIdFor, deriveTags } from "../db/autoTags.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
 import { rateLimit } from "./rateLimit.js";
@@ -113,12 +114,14 @@ export const claimHandlers = (ctx: ApiContext) => ({
           const hash = exactHash(r.ingredients.map((i) => i.raw), r.steps);
           const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, hash));
           if (dupe) { results.push({ url, status: "duplicate", recipeId: dupe.id }); continue; }
+          const derived = deriveTags({ ...r, mealType: null });
           const [row] = await ctx.db
             .insert(t.recipes)
             .values({
               authorId: userId, importedBy: userId, sourceType: "imported_verified",
               sourceUrl: url, canonicalUrl: canonicalUrl(url), sourceSite: claim.domain,
-              title: r.title, description: r.description, mealType: null,
+              title: r.title, description: r.description, mealType: derived.mealType,
+              cuisineId: await cuisineIdFor(ctx.db, derived.cuisine), dietary: derived.dietary, autoTags: derived.autoTags,
               servings: r.servings, prepMin: r.prepMin, cookMin: r.cookMin,
               ingredients: r.ingredients, steps: r.steps, tags: [], contentHash: hash,
             })

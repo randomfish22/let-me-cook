@@ -1,0 +1,1 @@
+ALTER TABLE "recipes" ADD COLUMN "auto_tags" text[] DEFAULT '{}'::text[] NOT NULL;

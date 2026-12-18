@@ -78,6 +78,13 @@
       "when": 1797568074632,
       "tag": "0010_feed_rank_at_rating",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797568300223,
+      "tag": "0011_recipe_auto_tags",
+      "breakpoints": true
     }
   ]
 }

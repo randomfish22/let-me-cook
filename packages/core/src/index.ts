@@ -13,3 +13,4 @@ export * from "./points/ledger.js";
 export * from "./social/tasteMatch.js";
 export * from "./scoring/confidence.js";
 export * from "./scoring/trending.js";
+export * from "./tagging/autoTag.js";

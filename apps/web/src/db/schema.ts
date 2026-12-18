@@ -88,6 +88,8 @@ export const recipes = pgTable(
     ingredients: jsonb("ingredients").$type<Ingredient[]>().notNull(),
     steps: jsonb("steps").$type<string[]>().notNull(),
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    /** Search tags derived from the recipe on every save (packages/core/src/tagging/autoTag.ts). Never shown as the author's own. */
+    autoTags: text("auto_tags").array().notNull().default(sql`'{}'::text[]`),
     /** Cover photo ids, in order. Only original recipes carry photos (PLAN.md 4.3). */
     photos: uuid("photos").array().notNull().default(sql`'{}'::uuid[]`),
     /** One optional photo id per step, same order as steps. */

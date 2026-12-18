@@ -8,6 +8,7 @@ import type { ApiContext } from "./context.js";
 import { requireUser } from "./context.js";
 import { HttpError, body, handle, json, query } from "./http.js";
 import { checkPhotos } from "./photos.js";
+import { cuisineIdFor, deriveTags } from "../db/autoTags.js";
 import { rateLimit } from "./rateLimit.js";
 
 interface ScoreRow { dimension: "taste" | "ease" | "cost"; score: number; ratingCount: number }
@@ -144,6 +145,7 @@ export const recipeHandlers = (ctx: ApiContext) => ({
           or(
             ilike(t.recipes.title, term),
             sql`${t.recipes.tags} @> ARRAY[${q.q.trim().toLowerCase()}]::text[]`,
+            sql`${t.recipes.autoTags} @> ARRAY[${q.q.trim().toLowerCase().replace(/\s+/g, "-")}]::text[]`,
             sql`exists (select 1 from jsonb_array_elements(${t.recipes.ingredients}) i where i->>'name' ilike ${term} or i->>'raw' ilike ${term})`,
             sql`${t.recipes.cuisineId} in (select id from ${t.cuisines} where name ilike ${term})`,
           )!,
@@ -270,7 +272,8 @@ export const recipeHandlers = (ctx: ApiContext) => ({
         cookMin: row.cookMin,
         ingredients: row.ingredients,
         steps: row.steps,
-        tags: row.tags,
+        // Author tags first, then derived ones. The editor sends these back; update strips the derived ones.
+        tags: [...row.tags, ...row.autoTags.filter((x) => !row.tags.includes(x))],
         sourceUrl: row.sourceUrl,
         photos: row.photos,
         stepPhotos: row.stepPhotos,
@@ -293,21 +296,37 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       const photos = row.sourceType === "original" ? (edits.photos ?? row.photos) : [];
       const stepPhotos = row.sourceType === "original" ? (edits.stepPhotos ?? row.stepPhotos).slice(0, steps.length) : [];
       await checkPhotos(ctx, userId, [...photos, ...stepPhotos], [...row.photos, ...row.stepPhotos.filter((x): x is string => !!x)]);
+      // Tags the editor sends back include last save's derived ones; keep only the author's own.
+      const derivedBefore = new Set(row.autoTags);
+      const ownTags = edits.tags ? edits.tags.map((x) => x.toLowerCase()).filter((x) => !derivedBefore.has(x) || row.tags.includes(x)) : row.tags;
       const contentHash = exactHash(ingredients.map((i) => i.raw), steps);
       if (contentHash !== row.contentHash) {
         const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));
         if (dupe) return json({ error: { code: "duplicate", message: "This exact recipe already exists", existingRecipeId: dupe.id } }, 409);
       }
+      const cuisineId = edits.cuisine === undefined ? row.cuisineId : await cuisineIdFor(ctx.db, edits.cuisine);
+      const [cuisineRow] = cuisineId == null ? [] : await ctx.db.select({ name: t.cuisines.name }).from(t.cuisines).where(eq(t.cuisines.id, cuisineId));
+      const next = {
+        title: edits.title ?? row.title,
+        description: edits.description === undefined ? row.description : edits.description,
+        mealType: edits.mealType === undefined ? row.mealType : edits.mealType,
+        prepMin: edits.prepMin === undefined ? row.prepMin : edits.prepMin,
+        cookMin: edits.cookMin === undefined ? row.cookMin : edits.cookMin,
+        dietary: edits.dietary ?? row.dietary,
+      };
+      const derived = deriveTags({ ...next, cuisine: cuisineRow?.name ?? null, ingredients, steps, tags: ownTags });
       await ctx.db
         .update(t.recipes)
         .set({
           title: edits.title ?? row.title,
+          cuisineId,
+          autoTags: derived.autoTags,
           description: edits.description === undefined ? row.description : edits.description,
           mealType: edits.mealType === undefined ? row.mealType : edits.mealType,
           servings: edits.servings === undefined ? row.servings : edits.servings,
           prepMin: edits.prepMin === undefined ? row.prepMin : edits.prepMin,
           cookMin: edits.cookMin === undefined ? row.cookMin : edits.cookMin,
-          tags: edits.tags ? edits.tags.map((x) => x.toLowerCase()) : row.tags,
+          tags: ownTags,
           dietary: edits.dietary ?? row.dietary,
           ingredients, steps, contentHash, photos, stepPhotos,
         })
@@ -327,13 +346,9 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       if (dupe) {
         return json({ error: { code: "duplicate", message: "This exact recipe already exists", existingRecipeId: dupe.id } }, 409);
       }
-      let cuisineId: number | null = null;
-      if (input.cuisine) {
-        const slug = input.cuisine.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
-        await ctx.db.insert(t.cuisines).values({ name: input.cuisine.trim(), slug }).onConflictDoNothing();
-        const [c] = await ctx.db.select({ id: t.cuisines.id }).from(t.cuisines).where(eq(t.cuisines.slug, slug));
-        cuisineId = c?.id ?? null;
-      }
+      // Fill blank cuisine, meal type and diet labels from the recipe itself, so it shows up in filters.
+      const derived = deriveTags({ ...input, tags: input.tags });
+      const cuisineId = await cuisineIdFor(ctx.db, derived.cuisine);
       const [row] = await ctx.db
         .insert(t.recipes)
         .values({
@@ -342,16 +357,17 @@ export const recipeHandlers = (ctx: ApiContext) => ({
           title: input.title,
           description: input.description ?? null,
           cuisineId,
-          mealType: input.mealType ?? null,
+          mealType: derived.mealType,
           servings: input.servings ?? null,
           prepMin: input.prepMin ?? null,
           cookMin: input.cookMin ?? null,
           ingredients: input.ingredients,
           steps: input.steps,
           tags: input.tags.map((x) => x.toLowerCase()),
+          autoTags: derived.autoTags,
           photos: input.photos,
           stepPhotos,
-          dietary: input.dietary,
+          dietary: derived.dietary,
           contentHash,
         })
         .returning({ id: t.recipes.id });

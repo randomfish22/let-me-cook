@@ -5,15 +5,19 @@ import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
 import { rateLimit } from "./rateLimit.js";
+import { cuisineIdFor, deriveTags } from "../db/autoTags.js";
 
 const DAILY_IMPORT_LIMIT = 20;
 
 function toDraft(p: ParsedRecipe) {
+  // Prefill guesses so the review screen shows them and the importer can correct them.
+  const guess = deriveTags({ title: p.title, description: p.description, cuisine: p.cuisine, mealType: null, prepMin: p.prepMin, cookMin: p.cookMin, ingredients: p.ingredients, steps: p.steps });
   return {
     title: p.title,
     description: p.description,
-    cuisine: p.cuisine,
-    mealType: null,
+    cuisine: guess.cuisine,
+    mealType: guess.mealType as string | null,
+    dietary: guess.dietary,
     servings: p.servings,
     prepMin: p.prepMin,
     cookMin: p.cookMin,
@@ -123,13 +127,9 @@ export const importHandlers = (ctx: ApiContext) => ({
       const others = await ctx.db.select({ steps: t.recipes.steps }).from(t.recipes).where(ne(t.recipes.status, "removed")).limit(2000);
       const flagged = others.some((o) => isNearVerbatim(steps, o.steps));
 
-      let cuisineId: number | null = null;
-      if (merged.cuisine) {
-        const slug = merged.cuisine.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
-        await ctx.db.insert(t.cuisines).values({ name: merged.cuisine.trim(), slug }).onConflictDoNothing();
-        const [c] = await ctx.db.select({ id: t.cuisines.id }).from(t.cuisines).where(eq(t.cuisines.slug, slug));
-        cuisineId = c?.id ?? null;
-      }
+      // The draft already carries guesses the importer saw; fill anything still blank.
+      const derived = deriveTags({ ...merged, steps, tags: merged.tags ?? [] });
+      const cuisineId = await cuisineIdFor(ctx.db, derived.cuisine);
       const host = new URL(imp.url).hostname.replace(/^www\./, "");
       const [row] = await ctx.db
         .insert(t.recipes)
@@ -138,9 +138,9 @@ export const importHandlers = (ctx: ApiContext) => ({
           authorId: null, importedBy: userId, sourceType: "imported",
           sourceUrl: imp.url, canonicalUrl: canonicalUrl(imp.url), sourceSite: host,
           title: merged.title, description: merged.description ?? null, cuisineId,
-          mealType: merged.mealType ?? null, servings: merged.servings ?? null,
+          mealType: derived.mealType, servings: merged.servings ?? null,
           prepMin: merged.prepMin ?? null, cookMin: merged.cookMin ?? null,
-          ingredients: merged.ingredients, steps, tags: merged.tags ?? [], dietary: merged.dietary ?? [], contentHash, flaggedNearCopy: flagged,
+          ingredients: merged.ingredients, steps, tags: merged.tags ?? [], autoTags: derived.autoTags, dietary: merged.dietary ?? derived.dietary, contentHash, flaggedNearCopy: flagged,
         })
         .returning({ id: t.recipes.id });
       await ctx.db.update(t.imports).set({ status: "confirmed", existingRecipeId: row!.id }).where(eq(t.imports.id, importId));
