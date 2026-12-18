@@ -110,6 +110,27 @@ async function scoreStats(ctx: ApiContext, ids: string[]) {
   return { byRecipe, siteMean };
 }
 
+/** Most matching recipes Search will rank in one request. */
+export const MAX_RANKED = 5000;
+
+/** The plain averages cards show (taste, ease) and the average price level, per recipe. */
+async function displayScores(ctx: ApiContext, ids: string[]) {
+  const out = new Map<string, { taste: number | null; ease: number | null; priceLevel: number | null }>();
+  if (!ids.length) return out;
+  const rows = await ctx.db
+    .select({ id: t.recipeScores.recipeId, d: t.recipeScores.dimension, score: t.recipeScores.score, n: t.recipeScores.ratingCount })
+    .from(t.recipeScores)
+    .where(inArray(t.recipeScores.recipeId, ids));
+  for (const r of rows) {
+    if (r.n <= 0) continue;
+    const cur = out.get(r.id) ?? { taste: null, ease: null, priceLevel: null };
+    if (r.d === "cost") cur.priceLevel = r.score;
+    else cur[r.d] = r.score;
+    out.set(r.id, cur);
+  }
+  return out;
+}
+
 export const recipeHandlers = (ctx: ApiContext) => ({
   list: (req: Request) =>
     handle(async () => {
@@ -134,13 +155,8 @@ export const recipeHandlers = (ctx: ApiContext) => ({
       if (q.dietary?.length) conds.push(sql`${t.recipes.dietary} @> ARRAY[${sql.join(q.dietary.map((d) => sql`${d}`), sql`, `)}]::text[]`);
       if (q.maxTotalMin) conds.push(sql`coalesce(${t.recipes.prepMin},0) + coalesce(${t.recipes.cookMin},0) <= ${q.maxTotalMin}`);
 
-      const candidates = await ctx.db
-        .select({ id: t.recipes.id })
-        .from(t.recipes)
-        .where(and(...conds))
-        .orderBy(desc(t.recipes.createdAt))
-        .limit(500);
-      let items = await summaries(ctx, candidates.map((c) => c.id), await ctx.getUserId(req));
+      const viewerId = await ctx.getUserId(req);
+      const start = q.cursor ? Math.max(0, Number(q.cursor) || 0) : 0;
 
       const preset = q.preset ? PRESETS[q.preset].weights : null;
       const weights: Weights | null =
@@ -148,39 +164,58 @@ export const recipeHandlers = (ctx: ApiContext) => ({
           ? (preset ?? { taste: q.wTaste ?? 0, ease: q.wEase ?? 0, cost: q.wCost ?? 0 })
           : null;
       const wantsThresholds = q.minTaste != null || q.minEase != null || q.maxPrice != null;
+      const sortDims: Weights | null = weights ?? (q.sort === "taste" || q.sort === "ease" || q.sort === "cost" ? { taste: 0, ease: 0, cost: 0, [q.sort]: 1 } : null);
 
-      // Cost price level per recipe is needed for blending: read the stored averages directly.
-      const costRows = await ctx.db.select({ id: t.recipeScores.recipeId, level: t.recipeScores.score, n: t.recipeScores.ratingCount }).from(t.recipeScores).where(and(inArray(t.recipeScores.recipeId, items.map((i) => i.id)), eq(t.recipeScores.dimension, "cost")));
-      const level = new Map(costRows.filter((c) => c.n > 0).map((c) => [c.id, c.level]));
+      // Newest first needs no scores: page straight from SQL, so it works at any catalog size.
+      if (!sortDims && !wantsThresholds) {
+        const rows = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(and(...conds)).orderBy(desc(t.recipes.createdAt), desc(t.recipes.id)).limit(q.limit + 1).offset(start);
+        const page = await summaries(ctx, rows.slice(0, q.limit).map((r) => r.id), viewerId);
+        return json({ items: page, nextCursor: rows.length > q.limit ? String(start + q.limit) : null });
+      }
+
+      // Ranked goals: rank every matching recipe on numbers only (ids + score stats, no card
+      // data), then build cards for just the requested page. MAX_RANKED caps the work per
+      // request; past that many matches, move the sort into SQL on recipe_scores.
+      const candidates = await ctx.db
+        .select({ id: t.recipes.id })
+        .from(t.recipes)
+        .where(and(...conds))
+        .orderBy(desc(t.recipes.createdAt), desc(t.recipes.id))
+        .limit(MAX_RANKED);
+      const ids = candidates.map((c) => c.id);
+      const shown = await displayScores(ctx, ids);
 
       // Recipes nobody has scored yet on a ranked goal can't be placed, so they go after the
       // scored ones (newest first) instead of vanishing. A threshold filter still drops them.
-      let unscored: typeof items = [];
+      let ranked: { id: string; overall: number | null }[] = ids.map((id) => ({ id, overall: null }));
+      let unscored: typeof ranked = [];
       if (weights || wantsThresholds) {
         const w = weights ?? { taste: 1, ease: 0, cost: 0 };
-        const blended = items.map((i) => ({
-          ...i,
-          overall: blend({ taste: i.taste.score, ease: i.ease.score, priceLevel: level.get(i.id) ?? null }, w, {
-            minTaste: q.minTaste,
-            minEase: q.minEase,
-            maxPriceLevel: q.maxPrice,
-          }),
-        }));
+        const blended = ids.map((id) => {
+          const s = shown.get(id);
+          return {
+            id,
+            overall: blend({ taste: s?.taste ?? null, ease: s?.ease ?? null, priceLevel: s?.priceLevel ?? null }, w, {
+              minTaste: q.minTaste,
+              minEase: q.minEase,
+              maxPriceLevel: q.maxPrice,
+            }),
+          };
+        });
         if (weights && !wantsThresholds) unscored = blended.filter((i) => i.overall === null);
-        items = blended.filter((i) => i.overall !== null);
+        ranked = blended.filter((i) => i.overall !== null);
       }
 
       // Order by a confidence-adjusted score (packages/core/src/scoring/confidence.ts):
       // cards show the plain average, but one cook's 10 ranks below a 9.0 from
       // many cooks. Low-first goals rank by the bound on 10 minus the score.
       // Ties go to the recipe more people have rated; unrated go last.
-      const sortDims: Weights | null = weights ?? (q.sort === "taste" || q.sort === "ease" || q.sort === "cost" ? { taste: 0, ease: 0, cost: 0, [q.sort]: 1 } : null);
       if (sortDims) {
         const low = new Set(q.low ?? []);
-        const stats = await scoreStats(ctx, items.map((i) => i.id));
+        const stats = await scoreStats(ctx, ranked.map((i) => i.id));
         const dims = (["taste", "ease", "cost"] as const).filter((d) => sortDims[d] > 0);
         const total = dims.reduce((n, d) => n + sortDims[d], 0);
-        const keyed = items.map((i) => {
+        const keyed = ranked.map((i) => {
           let sum = 0;
           let n = 0;
           let key: number | null = 0;
@@ -197,13 +232,14 @@ export const recipeHandlers = (ctx: ApiContext) => ({
         });
         keyed.sort((a, b) => compareConfident(a, b));
         // A flipped blend isn't a quality score, so Overall is hidden then.
-        items = keyed.map((k) => (weights && low.size ? { ...k.item, overall: null } : k.item));
+        ranked = keyed.map((k) => (weights && low.size ? { ...k.item, overall: null } : k.item));
       }
-      items = [...items, ...unscored];
+      const ordered = [...ranked, ...unscored];
 
-      const start = q.cursor ? Number(q.cursor) || 0 : 0;
-      const page = items.slice(start, start + q.limit);
-      return json({ items: page, nextCursor: start + q.limit < items.length ? String(start + q.limit) : null });
+      const slice = ordered.slice(start, start + q.limit);
+      const overall = new Map(slice.map((i) => [i.id, i.overall]));
+      const page = (await summaries(ctx, slice.map((i) => i.id), viewerId)).map((s) => ({ ...s, overall: overall.get(s.id) ?? null }));
+      return json({ items: page, nextCursor: start + q.limit < ordered.length ? String(start + q.limit) : null });
     }),
 
   detail: (req: Request, id: string) =>
