@@ -117,7 +117,12 @@ export default function Profile() {
         />
       )}
       {lists.data && tab === "lists" && (
-        <Lists lists={lists.data.items} refreshLists={lists.refresh} />
+        <Lists
+          lists={lists.data.items}
+          refreshLists={lists.refresh}
+          mine={mine}
+          ratingsReady={!handle || (!!taste.data && !!ease.data)}
+        />
       )}
       {tab === "training" && <Training />}
     </main>
@@ -261,9 +266,15 @@ function CookedHistory({
 function Lists({
   lists,
   refreshLists,
+  mine,
+  ratingsReady,
 }: {
   lists: z.infer<typeof ListSummary>[];
   refreshLists: () => void;
+  /** Your own taste and ease ratings, so rated recipes show them. */
+  mine: Map<string, Mine>;
+  /** False until your ratings load, so we don't flash Rate it on rated recipes. */
+  ratingsReady: boolean;
 }) {
   const shown = lists.filter((l) => l.kind !== "cooked");
   const wantList = shown.find((l) => l.kind === "want_to_cook");
@@ -340,27 +351,38 @@ function Lists({
           <div className="grid">
             {items.data?.items.map((r) => (
               <Card key={r.id} r={r} want={false}>
-                <div className="row">
-                  <a href={"/recipes/" + r.id + "/rate"}>Cooked it? Rate it</a>
-                  <button
-                    disabled={t.busy}
-                    onClick={() =>
-                      t.run(async () => {
-                        await api(
-                          "/lists/" + list.id + "/items/" + r.id,
-                          ok,
-                          undefined,
-                          "DELETE",
-                        );
-                        items.refresh();
-                        refreshLists();
-                        if (list.kind === "want_to_cook") refreshWantToCook();
-                      })
-                    }
-                  >
-                    Remove
-                  </button>
-                </div>
+                {mine.has(r.id) ? (
+                  // Rated means cooked: show your ratings to compare, no
+                  // Rate it or Remove.
+                  <MyRating m={mine.get(r.id)} />
+                ) : (
+                  ratingsReady && (
+                    <div className="row">
+                      <a href={"/recipes/" + r.id + "/rate"}>
+                        Cooked it? Rate it
+                      </a>
+                      <button
+                        disabled={t.busy}
+                        onClick={() =>
+                          t.run(async () => {
+                            await api(
+                              "/lists/" + list.id + "/items/" + r.id,
+                              ok,
+                              undefined,
+                              "DELETE",
+                            );
+                            items.refresh();
+                            refreshLists();
+                            if (list.kind === "want_to_cook")
+                              refreshWantToCook();
+                          })
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )
+                )}
               </Card>
             ))}
           </div>

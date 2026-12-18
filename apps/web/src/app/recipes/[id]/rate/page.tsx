@@ -6,7 +6,7 @@ import {
   RatingStep,
   RatingAnswer,
   RankedDimension,
-  RecipeSummary,
+  RecipeDetail,
 } from "@letmecook/contract";
 import type { z } from "zod";
 import { api } from "../../../../lib/api";
@@ -20,21 +20,34 @@ export default function Rate() {
   return (
     <main className="narrow">
       {data?.user?.id && (
-        <Load path={"/recipes/" + id} schema={RecipeSummary}>
+        <Load path={"/recipes/" + id} schema={RecipeDetail}>
           {(r) => <Wizard key={id} recipe={r} user={data.user!.id!} />}
         </Load>
       )}
     </main>
   );
 }
-function Wizard({ recipe, user }: { recipe: RecipeSummary; user: string }) {
+function Wizard({
+  recipe,
+  user,
+}: {
+  recipe: z.infer<typeof RecipeDetail>;
+  user: string;
+}) {
   const [step, set] = useState<z.infer<typeof RatingStep>>(),
     t = useTask();
   const query = new URLSearchParams(location.search);
   const dimension = RankedDimension.safeParse(query.get("dimension")).data;
   // ?rerank=1 re-ranks the whole rating: taste, ease and cost again.
-  const rerank = !!dimension || query.get("rerank") === "1";
-  const key = ["rating", user, recipe.id, dimension ?? (rerank ? "all" : "")].join(":");
+  // A recipe you already rated can only be re-ranked, wherever the link came from.
+  const rerank =
+    !!dimension || query.get("rerank") === "1" || !!recipe.myRating;
+  const key = [
+    "rating",
+    user,
+    recipe.id,
+    dimension ?? (rerank ? "all" : ""),
+  ].join(":");
   function update(s: z.infer<typeof RatingStep>) {
     set(s);
     if (s.prompt.type === "complete") sessionStorage.removeItem(key);
