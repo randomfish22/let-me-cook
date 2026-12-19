@@ -238,11 +238,16 @@ export function Card({
 }) {
   return (
     <article>
-      {r.cover && (
-        <a className="card-cover" href={"/recipes/" + r.id} tabIndex={-1}>
-          <img src={photoUrl(r.cover)} alt="" loading="lazy" />
-        </a>
-      )}
+      {/* Cover slot is always reserved so every card keeps the same shape,
+          and a swipeable photo panel can drop in here later. */}
+      <a
+        className={"card-cover" + (r.cover ? "" : " empty")}
+        href={"/recipes/" + r.id}
+        tabIndex={-1}
+        aria-hidden="true"
+      >
+        {r.cover ? <img src={photoUrl(r.cover)} alt="" loading="lazy" /> : <span>🍲</span>}
+      </a>
       <div className="meta">
         {[
           r.cuisine,
@@ -256,7 +261,6 @@ export function Card({
       <h3>
         <a href={"/recipes/" + r.id}>{r.title}</a>
       </h3>
-      <Attribution r={r} />
       <Scores r={r} showMine={showMine} />
       {want && <WantButton recipeId={r.id} cooked={r.taste.mine != null} />}
       {children}
