@@ -74,6 +74,16 @@ export function drizzleRatingRepo(db: Db): RatingRepo {
 
     async commit(row: RatingResultRow) {
       return db.transaction(async (tx) => {
+        if (row.sessionId) {
+          // Claim the session first. Two simultaneous final answers (double click, two tabs, a
+          // replayed request) both reach here; the second waits on this row, finds it gone and
+          // stops, so points and list changes can't be applied twice.
+          const claimed = await tx
+            .delete(t.ratingSessions)
+            .where(and(eq(t.ratingSessions.id, row.sessionId), eq(t.ratingSessions.userId, row.userId)))
+            .returning({ id: t.ratingSessions.id });
+          if (!claimed.length) throw new rating.RatingError("This rating was already saved. Refresh to see it.");
+        }
         const [existing] = await tx
           .select({ id: t.userRatings.id, tasteBucket: t.userRatings.tasteBucket })
           .from(t.userRatings)

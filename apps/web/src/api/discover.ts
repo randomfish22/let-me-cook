@@ -129,10 +129,26 @@ export const discoverHandlers = (ctx: ApiContext) => ({
   forYou: (req: Request) =>
     handle(async () => {
       const me = await requireUser(ctx, req);
+      // Only cooks who share at least one ranked recipe with the viewer can be neighbours, so load
+      // those (the 300 with the most overlap) instead of every ranking on the site.
+      const myIds = (
+        await ctx.db.select({ r: t.userRankings.recipeId }).from(t.userRankings).where(and(eq(t.userRankings.userId, me), eq(t.userRankings.dimension, "taste")))
+      ).map((x) => x.r);
+      const candidates = myIds.length
+        ? (
+            await ctx.db
+              .select({ u: t.userRankings.userId })
+              .from(t.userRankings)
+              .where(and(eq(t.userRankings.dimension, "taste"), inArray(t.userRankings.recipeId, myIds), ne(t.userRankings.userId, me)))
+              .groupBy(t.userRankings.userId)
+              .orderBy(desc(sql`count(*)`))
+              .limit(300)
+          ).map((x) => x.u)
+        : [];
       const all = await ctx.db
         .select({ u: t.userRankings.userId, r: t.userRankings.recipeId, s: t.userRankings.score })
         .from(t.userRankings)
-        .where(eq(t.userRankings.dimension, "taste"));
+        .where(and(eq(t.userRankings.dimension, "taste"), inArray(t.userRankings.userId, [me, ...candidates])));
       const byUser = new Map<string, Map<string, number>>();
       for (const row of all) {
         if (!byUser.has(row.u)) byUser.set(row.u, new Map());

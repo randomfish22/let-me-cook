@@ -19,13 +19,13 @@
     "@letmecook/contract": "workspace:*",
     "@letmecook/core": "workspace:*",
     "@letmecook/importer": "workspace:*",
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.4",
     "next": "^15.5.29",
     "next-auth": "5.0.0-beta.32",
     "postgres": "^3.4.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.6",
     "zod": "^3.25.76"
   },
   "devDependencies": {

@@ -25,6 +25,8 @@ export interface RatingResultRow {
   lists: Partial<Record<RankedDimension, RankedList>>;
   priceLevel: number | null;
   mode: "rate" | "rerank";
+  /** The session being finished. Commit consumes it in the same transaction, so it can only finish once. */
+  sessionId?: string;
 }
 
 export interface RatingRepo {
@@ -88,6 +90,7 @@ export async function answerRating(repo: RatingRepo, userId: string, sessionId: 
     lists: done.lists,
     priceLevel: done.priceLevel,
     mode: next.mode,
+    sessionId,
   });
 
   let deltas: LedgerDelta[] = [];

@@ -11,7 +11,8 @@ const MagicRequest = z.object({
   website: z.string().optional(),
 });
 
-const clientIp = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+/** The client's IP as set by the host (Vercel sets x-real-ip and overwrites x-forwarded-for). */
+const clientIp = (req: Request) => req.headers.get("x-real-ip")?.trim() || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 
 export interface AuthDeps {
   fetchImpl?: typeof fetch;
@@ -36,6 +37,7 @@ export const authHandlers = (ctx: ApiContext, deps: AuthDeps) => ({
       if (isDisposable(email)) throw new HttpError(400, "disposable_email", "Please use a permanent email address.");
       if (!(await verifyTurnstile(input.turnstileToken, ip, deps.fetchImpl))) throw new HttpError(400, "bot_check_failed", "The bot check failed. Please try again.");
       await rateLimit(ctx.db, "magicLinkEmail", email);
+      await rateLimit(ctx.db, "magicLinkGlobal", "site");
       const token = await issueMagicToken(ctx.db, email);
       const link = `${deps.baseUrl}/signin/verify?email=${encodeURIComponent(email)}&token=${encodeURIComponent(token)}`;
       await sendMagicLink(email, link, deps.fetchImpl);

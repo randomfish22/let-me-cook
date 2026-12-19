@@ -42,6 +42,10 @@ export const users = pgTable(
     avatarUrl: text("avatar_url"),
     listPrivacy: privacy("list_privacy").notNull().default("public"),
     isModerator: boolean("is_moderator").notNull().default(false),
+    /** Set to block sign-in and end every session at once. */
+    bannedAt: timestamp("banned_at", { withTimezone: true }),
+    /** Bump to sign the person out everywhere: sessions carry the version they started with. */
+    sessionVersion: integer("session_version").notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("users_handle_idx").on(sql`lower(${t.handle})`), uniqueIndex("users_email_idx").on(sql`lower(${t.email})`)],

@@ -3,6 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import { getDb } from "../db/client.js";
 import { consumeMagicToken, normalizeEmail, upsertVerifiedUser } from "./signup.js";
+import { isBanned, isBannedEmail, sessionStillValid, sessionVersionOf } from "./sessions.js";
 
 /**
  * Auth.js with JWT sessions. Providers switch on by environment variables:
@@ -23,6 +24,7 @@ const providers = [
       const db = getDb();
       if (!token || !(await consumeMagicToken(db, email, token))) return null;
       const user = await upsertVerifiedUser(db, email);
+      if (await isBanned(db, user.id)) return null;
       return { id: user.id, email };
     },
   }),
@@ -31,32 +33,49 @@ const providers = [
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers,
-  session: { strategy: "jwt" },
+  // Two weeks, renewed at most daily while in use. Every request also re-checks the account
+  // (see sessionUserId), so a ban or "sign out everywhere" takes effect at once.
+  session: { strategy: "jwt", maxAge: 14 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
   pages: { signIn: "/signin" },
   callbacks: {
     async signIn({ account, profile }) {
-      if (account?.provider === "google") return profile?.email_verified === true;
+      if (account?.provider === "google") {
+        if (profile?.email_verified !== true || !profile.email) return false;
+        return !(await isBannedEmail(getDb(), normalizeEmail(profile.email)));
+      }
       return true;
     },
     async jwt({ token, user, account, profile }) {
+      let signedInAs: string | null = null;
       if (account?.provider === "google" && profile?.email) {
         // Map the Google account to our own user row.
         const u = await upsertVerifiedUser(getDb(), normalizeEmail(profile.email), profile.name);
-        token.userId = u.id;
+        signedInAs = u.id;
       } else if (user?.id) {
-        token.userId = user.id;
+        signedInAs = user.id;
+      }
+      if (signedInAs) {
+        // Only at sign-in: remember which session version this session belongs to.
+        token.userId = signedInAs;
+        token.sv = await sessionVersionOf(getDb(), signedInAs);
       }
       return token;
     },
     async session({ session, token }) {
-      if (token.userId && session.user) (session.user as { id?: string }).id = String(token.userId);
+      if (token.userId && session.user) {
+        const u = session.user as { id?: string; sv?: number };
+        u.id = String(token.userId);
+        u.sv = Number(token.sv ?? 0);
+      }
       return session;
     },
   },
 });
 
-/** The signed-in user's id for API routes, or null. */
+/** The signed-in user's id for API routes, or null. The account must still exist, not be banned, and not have revoked this session. */
 export async function sessionUserId(_req: Request): Promise<string | null> {
   const session = await auth();
-  return (session?.user as { id?: string } | undefined)?.id ?? null;
+  const u = session?.user as { id?: string; sv?: number } | undefined;
+  if (!u?.id) return null;
+  return (await sessionStillValid(getDb(), u.id, Number(u.sv ?? 0))) ? u.id : null;
 }

@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
-import { HttpError, handle, json } from "./http.js";
+import { HttpError, handle, json, readBody } from "./http.js";
 import { rateLimit } from "./rateLimit.js";
 
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -55,7 +55,7 @@ async function storePhoto(ctx: ApiContext, req: Request, userId: string): Promis
   await rateLimit(ctx.db, "photoUpload", userId);
   const mime = (req.headers.get("content-type") ?? "").split(";")[0]!.trim();
   if (!TYPES.includes(mime)) throw new HttpError(415, "unsupported_media", "Photos must be JPEG, PNG or WebP");
-  const bytes = Buffer.from(await req.arrayBuffer());
+  const bytes = Buffer.from(await readBody(req, MAX_PHOTO_BYTES));
   if (!bytes.length) throw new HttpError(400, "invalid_request", "The photo is empty");
   if (bytes.length > MAX_PHOTO_BYTES) throw new HttpError(413, "too_large", "That photo is too large");
   const clean = await reencodePhoto(mime, bytes);

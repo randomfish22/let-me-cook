@@ -3,14 +3,16 @@ const isDev = process.env.NODE_ENV !== "production";
 /**
  * Content Security Policy. Next.js injects small inline scripts for hydration, so scripts
  * need 'unsafe-inline' (a nonce setup would remove it, at the cost of static rendering).
- * Images allow any https host because older profiles may point an avatar at another site.
  * Google sign-in redirects through accounts.google.com.
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  // challenges.cloudflare.com serves the Turnstile bot check on the sign-in page.
+  `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${isDev ? " 'unsafe-eval'" : ""}`,
+  "frame-src https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
+  // Avatars and recipe photos are all our own uploads now, so no outside image hosts.
+  "img-src 'self' data: blob:",
   "font-src 'self' data:",
   `connect-src 'self'${isDev ? " ws:" : ""}`,
   "frame-ancestors 'none'",

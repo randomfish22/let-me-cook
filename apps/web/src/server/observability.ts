@@ -35,8 +35,23 @@ export interface ErrorContext {
 
 export type ErrorReporter = (error: unknown, context: ErrorContext) => void | Promise<void>;
 
+/**
+ * Database errors quote the failed query's parameters ("params: ..."), which can hold emails,
+ * token hashes or private text. Keep the query shape, drop the values, and mask stray emails.
+ */
+export function scrubErrorText(text: string): string {
+  return text.replace(/params:[^\n]*/gi, "params: [redacted]").replace(/[^\s@"'<>(),;:]+@[^\s@"'<>(),;:]+\.[a-z]{2,}/gi, "[email]");
+}
+
 let reporter: ErrorReporter = (error, context) => {
-  log("error", error instanceof Error ? error.message : String(error), { ...context, stack: error instanceof Error ? error.stack : undefined });
+  const message = error instanceof Error ? error.message : String(error);
+  const stack = error instanceof Error ? error.stack : undefined;
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined;
+  log("error", scrubErrorText(message), {
+    ...context,
+    stack: stack ? scrubErrorText(stack) : undefined,
+    cause: cause ? scrubErrorText(cause) : undefined,
+  });
 };
 
 /** Replace the reporter, for example with a Sentry call. Returns the previous one. */

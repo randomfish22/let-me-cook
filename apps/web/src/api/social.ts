@@ -5,7 +5,7 @@ import { drizzleRatingRepo } from "../db/ratingRepo.js";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
-import { setAvatar } from "./photos.js";
+import { checkPhotos, setAvatar } from "./photos.js";
 import { rateLimit } from "./rateLimit.js";
 import { summaries } from "./recipes.js";
 
@@ -30,6 +30,9 @@ async function scoreMap(ctx: ApiContext, userId: string): Promise<Map<string, nu
     .where(and(eq(t.userRankings.userId, userId), eq(t.userRankings.dimension, "taste")));
   return new Map(rows.map((r) => [r.id, r.score]));
 }
+
+/** The avatar URL if it points at one of our own uploads; anything else (older external links) shows as no avatar. */
+const ownPhotoUrl = (url: string | null | undefined) => (url && /^\/api\/v1\/photos\/[0-9a-f-]{36}$/i.test(url) ? url : null);
 
 /** Whether the viewer may see this cook's ratings, per their "Who can see what you've cooked" setting. */
 async function canSeeRatings(ctx: ApiContext, viewerId: string | null, u: { id: string; listPrivacy: string }): Promise<boolean> {
@@ -62,7 +65,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
         viewer = { follows: !!f, tasteMatch: visible ? tasteMatch(await scoreMap(ctx, viewerId), await scoreMap(ctx, u.id)).percent : null };
       }
       return json({
-        id: u.id, handle: u.handle, displayName: u.displayName, bio: u.bio, avatarUrl: u.avatarUrl,
+        id: u.id, handle: u.handle, displayName: u.displayName, bio: u.bio, avatarUrl: ownPhotoUrl(u.avatarUrl),
         points: stats?.points ?? 0, tier: { id: tier.id, name: tier.name }, followers, following, viewer,
       });
     }),
@@ -156,7 +159,7 @@ export const socialHandlers = (ctx: ApiContext) => ({
         .where(eq(near, userId))
         .orderBy(desc(t.follows.createdAt))
         .limit(100);
-      return json({ items: rows, nextCursor: null });
+      return json({ items: rows.map((r) => ({ ...r, avatarUrl: ownPhotoUrl(r.avatarUrl) })), nextCursor: null });
     }),
 
   tasteMatch: (req: Request, ref: string) =>
@@ -176,7 +179,16 @@ export const socialHandlers = (ctx: ApiContext) => ({
       await rateLimit(ctx.db, "profileUpdate", me);
       const { avatarUrl, ...patch } = await body(req, ProfilePatch);
       if (Object.keys(patch).length) await ctx.db.update(t.users).set(patch).where(eq(t.users.id, me));
-      if (avatarUrl !== undefined) await setAvatar(ctx, me, avatarUrl);
+      if (avatarUrl !== undefined) {
+        // An avatar is one of your own uploads (or none). Outside image URLs would let anyone log
+        // every viewer's IP address.
+        if (avatarUrl !== null) {
+          const id = ownPhotoUrl(avatarUrl)?.split("/").pop();
+          if (!id) throw new HttpError(400, "invalid_request", "Upload a photo to use as your avatar");
+          await checkPhotos(ctx, me, [id]);
+        }
+        await setAvatar(ctx, me, avatarUrl);
+      }
       // Your Cooked list and your public ratings are one thing with one privacy setting.
       if (patch.listPrivacy)
         await ctx.db.update(t.userLists).set({ privacy: patch.listPrivacy }).where(and(eq(t.userLists.userId, me), eq(t.userLists.kind, "cooked")));

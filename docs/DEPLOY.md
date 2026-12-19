@@ -12,7 +12,7 @@ This takes about two hours the first time. You don't need to be a developer: eve
                  ├──> Neon (Postgres database: recipes, ratings, photos)
                  ├──> Google (sign in with Google)
                  ├──> Resend (sends the sign-in email links)
-                 └──> Cloudflare Turnstile (optional bot check)  ·  Anthropic (optional import helper)
+                 └──> Cloudflare Turnstile (bot check on sign-in)  ·  Anthropic (optional import helper)
 ```
 
 ---
@@ -26,7 +26,7 @@ Use one email you'll keep (a shared "letmecook@" address is ideal). Turn on two-
 - [ ] **Neon** ([neon.com](https://neon.com)). The database.
 - [ ] **Google Cloud** ([console.cloud.google.com](https://console.cloud.google.com)). Only for "Sign in with Google".
 - [ ] **Resend** ([resend.com](https://resend.com)). Sends the magic-link sign-in emails.
-- [ ] Optional: **Cloudflare** for Turnstile (free bot check at sign-up).
+- [ ] **Cloudflare** for Turnstile (free bot check on the sign-in page). Needed before public launch.
 - [ ] Optional: **Anthropic Console** for an API key (helps import recipe pages that have no structured data).
 - [ ] Optional but recommended: **UptimeRobot** or **Better Stack** (free uptime monitor).
 
@@ -51,6 +51,25 @@ Keep a note (in a password manager, never in the repo or a chat) of every key yo
 5. [ ] After you've signed up on the live site (Part 6), make yourself a moderator. In Neon, open **SQL Editor** and run:
    ```sql
    update users set is_moderator = true where email = 'you@example.com';
+   ```
+   Moderators should sign in with Google and have 2-Step Verification turned on in their Google account.
+6. [ ] **A separate, smaller database login for the website** (so a bug in the site can't drop or alter tables). In the Neon **SQL Editor**, run this once, with a long random password from `openssl rand -base64 24`:
+   ```sql
+   create role letmecook_app login password 'PASTE-PASSWORD';
+   grant usage on schema public to letmecook_app;
+   grant select, insert, update, delete on all tables in schema public to letmecook_app;
+   grant usage, select on all sequences in schema public to letmecook_app;
+   alter default privileges in schema public grant select, insert, update, delete on tables to letmecook_app;
+   alter default privileges in schema public grant usage, select on sequences to letmecook_app;
+   grant usage on schema drizzle to letmecook_app;                        -- lets /api/health read migration status
+   grant select on drizzle.__drizzle_migrations to letmecook_app;
+   ```
+   New tables from later migrations are covered by the `default privileges` lines, as long as you run migrations with the owner login.
+   Build the **pooled** connection string with this user and password and use it as `DATABASE_URL` in Vercel. Keep the owner login (Neon's default) only on your Mac for `pnpm db:migrate`, backups and the SQL Editor.
+7. [ ] **Ban an account or sign someone out everywhere** (SQL Editor):
+   ```sql
+   update users set banned_at = now() where email = 'someone@example.com';                 -- ban: blocks sign-in, ends sessions at once
+   update users set session_version = session_version + 1 where email = 'you@example.com';  -- sign out every device
    ```
 
 ## Part 3: Backups (do this before real users arrive)
@@ -79,8 +98,8 @@ Neon keeps a rolling history you can restore from (the "restore window"). How fa
      - (Add the same two with your `*.vercel.app` address if you want to test there before the domain is connected.)
   4. Copy the **Client ID** (`AUTH_GOOGLE_ID`) and **Client secret** (`AUTH_GOOGLE_SECRET`).
 - [ ] **Resend (email):** Resend > **Domains > Add domain** > your domain. It shows DNS records; add them at your registrar and wait for "Verified". Then **API Keys > Create** (`RESEND_API_KEY`). Your from-address is e.g. `Let Me Cook <login@YOUR-DOMAIN>` (`EMAIL_FROM`).
-- [ ] Optional **Turnstile:** Cloudflare dashboard > Turnstile > Add site > your domain. Copy the **secret key** (`TURNSTILE_SECRET`).
-- [ ] Optional **Anthropic:** Console > API keys > Create (`ANTHROPIC_API_KEY`). Set a monthly spend limit there.
+- [ ] **Turnstile:** Cloudflare dashboard > Turnstile > Add site > your domain (widget mode "Managed"). Copy the **site key** (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`) and the **secret key** (`TURNSTILE_SECRET`). Set both or neither: the site key shows the check on the sign-in page and the secret verifies it.
+- [ ] Optional **Anthropic:** Console > API keys > Create (`ANTHROPIC_API_KEY`). **Set a monthly spend limit there.** The site also stops calling the AI after `LLM_DAILY_CALLS` calls a day (default 400).
 
 ## Part 5: The website (Vercel)
 
@@ -88,25 +107,26 @@ Neon keeps a rolling history you can restore from (the "restore window"). How fa
 2. [ ] **Root Directory:** `apps/web`. Leave "Include files outside the root directory" **on** (the app uses the shared packages).
 3. [ ] Framework: Next.js (auto-detected). Install command `pnpm install`, build command `pnpm build` (defaults are fine).
 4. [ ] **Production branch.** Vercel deploys `main` as the live site. Today the newest work lives on feature branches; merge what you want live into `main` first (or point Vercel's production branch at another branch under Settings > Git).
-5. [ ] **Environment Variables** (Settings > Environment Variables). Add each for Production (and Preview if you'll use preview links):
+5. [ ] **Environment Variables** (Settings > Environment Variables). Add each for **Production only**. Preview deployments run unreviewed branch code on a public address, so never give them the production database or keys; see step 8.
 
    | Variable | Required? | Value |
    |---|---|---|
-   | `DATABASE_URL` | Yes | Neon **pooled** string |
+   | `DATABASE_URL` | Yes | Neon **pooled** string for the `letmecook_app` login (Part 2 step 6) |
    | `AUTH_SECRET` | Yes | from Part 4 |
    | `APP_URL` | Yes | `https://YOUR-DOMAIN` (no trailing slash) |
    | `RESEND_API_KEY`, `EMAIL_FROM` | Yes, for email sign-in | from Part 4 |
    | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | For Google sign-in | from Part 4 |
    | `CONTACT_EMAIL` | Yes | shown on Privacy and Terms |
    | `CRON_SECRET` | Yes | from Part 4 |
-   | `TURNSTILE_SECRET` | Recommended | from Part 4 |
-   | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Optional | key; model defaults to `claude-haiku-5-5` |
+   | `TURNSTILE_SECRET`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Yes, before public launch | from Part 4 |
+   | `ANTHROPIC_API_KEY`, `LLM_MODEL`, `LLM_DAILY_CALLS` | Optional | key; model defaults to `claude-haiku-5-5`; daily AI call cap defaults to 400 |
    | `JOBS_MODE` | Leave empty on Hobby | `queue` only on Pro (see Part 7) |
    | `LOG_LEVEL` | Optional | `info` |
 
    Never put these in the code or commit a `.env` file.
 6. [ ] Click **Deploy**. When it's green, open the `*.vercel.app` address.
 7. [ ] **Connect your domain:** Settings > Domains > add `YOUR-DOMAIN`, then add the DNS records Vercel shows at your registrar. HTTPS is automatic.
+8. [ ] **Lock down preview links.** Settings > Deployment Protection > turn on **Vercel Authentication** for Preview deployments. If you want previews that work, create a Neon branch (Part 3) named `preview`, and add a `DATABASE_URL` for that branch, plus a different `AUTH_SECRET`, under the **Preview** environment only. `ALLOW_DEV_USER` must never be set on Vercel.
 
 ## Part 6: Check the live site
 
@@ -137,7 +157,7 @@ At public launch, on **Vercel Pro**:
 
 ## Built-in protections (no setup needed)
 
-- **Rate limits** on every signed-in write (rating, rerank, withdraw, recipes, imports, photos, lists, follows, profile, reports, domain claims, moderation) and on sign-in emails per address and per IP. Over the limit returns "Too many requests" (HTTP 429). Limits are stored in Postgres so they hold across Vercel instances; tune them in `apps/web/src/api/rateLimit.ts`.
+- **Rate limits** on every signed-in write (rating, rerank, withdraw, recipes, imports, photos, lists, follows, profile, reports, domain claims, moderation), on sign-in emails per address, per IP and site-wide (`MAGIC_LINK_HOURLY`, default 300 an hour), and on AI calls site-wide (`LLM_DAILY_CALLS`). Each account can store 100 MB of photos; uploads that never reach a recipe or avatar are deleted after a day. Over the limit returns "Too many requests" (HTTP 429). Limits are stored in Postgres so they hold across Vercel instances; tune them in `apps/web/src/api/rateLimit.ts`.
 - **Security headers** on every page (set in `apps/web/next.config.mjs`): Content-Security-Policy, Strict-Transport-Security, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy. API responses are never cached by shared caches.
 - **Health check** at `/api/health` (GET or HEAD): database reachability, response time, migration status and the deployed commit.
 - **Logs** are one JSON line each (Vercel > Logs, or a log drain). Emails, tokens and keys are redacted. Every error response carries a request id (`x-request-id`); search the logs for it.
@@ -146,7 +166,8 @@ At public launch, on **Vercel Pro**:
 ## Before going public
 
 - [ ] Have a lawyer review `/privacy` and `/terms` (they are drafts).
-- [ ] Turnstile on, email domain verified, Google consent screen published.
+- [ ] Turnstile on (both keys), email domain verified, Google consent screen published.
+- [ ] Website uses the `letmecook_app` database login, previews are protected and don't use the production database, Anthropic spend limit set.
 - [ ] Neon plan with a restore window you're comfortable with; practice restore done; weekly `pg_dump` habit.
 - [ ] Vercel Pro if the site is commercial (Hobby is for personal, non-commercial use) or you want per-minute jobs.
 - [ ] `pnpm typecheck` and `pnpm test` pass (CI runs both, plus the build, on every pull request).

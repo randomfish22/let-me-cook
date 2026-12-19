@@ -31,44 +31,49 @@ async function requireModerator(ctx: ApiContext, req: Request): Promise<string> 
  * (PLAN.md 6.5). The recipe is hidden, not deleted, so history stays auditable.
  */
 export async function removeRecipe(ctx: ApiContext, recipeId: string): Promise<{ reversed: number }> {
-  // Only the first removal reverses points; a second report on the same recipe must not take them twice.
-  const changed = await ctx.db
-    .update(t.recipes)
-    .set({ status: "removed" })
-    .where(and(eq(t.recipes.id, recipeId), ne(t.recipes.status, "removed")))
-    .returning({ id: t.recipes.id });
-  if (!changed.length) return { reversed: 0 };
-  const ratings = await ctx.db.select({ id: t.userRatings.id }).from(t.userRatings).where(eq(t.userRatings.recipeId, recipeId));
-  const ratingIds = ratings.map((r) => r.id);
-  const rows = await ctx.db
-    .select()
-    .from(t.pointsLedger)
-    .where(
-      or(
-        and(eq(t.pointsLedger.reason, "published_recipe"), eq(t.pointsLedger.refId, recipeId)),
-        ratingIds.length
-          ? and(inArray(t.pointsLedger.reason, ["recipe_rated", "rating_changed"]), inArray(t.pointsLedger.refId, ratingIds))
-          : undefined,
-      ),
-    );
-  const deltas = reverseDeltas(
-    rows.map((r) => ({ userId: r.userId, delta: r.delta, reason: r.reason as never, refType: r.refType as never, refId: r.refId })),
-    () => true,
-  ).map((d) => ({ ...d, reason: "rating_withdrawn" as const }));
-  if (deltas.length) await drizzleRatingRepo(ctx.db).appendLedger(deltas);
-  // Take the recipe out of every rater's Taste and Ease lists so it stops holding a slot and
-  // the recipes around it are spaced as if it was never there. Its rating rows stay (hidden)
-  // for the audit trail; the cook simply sees one fewer recipe in their rankings.
-  const raters = await ctx.db.selectDistinct({ userId: t.userRankings.userId }).from(t.userRankings).where(eq(t.userRankings.recipeId, recipeId));
-  const affected = new Set<string>();
-  for (const { userId } of raters) {
-    await ctx.db.transaction(async (tx) => {
+  // One transaction: if anything fails, the recipe stays up and a retry starts clean, instead of
+  // being hidden with its points never reversed.
+  const outcome = await ctx.db.transaction(async (txRaw) => {
+    const tx = txRaw as unknown as typeof ctx.db;
+    // Only the first removal reverses points; a second report on the same recipe must not take them twice.
+    const changed = await tx
+      .update(t.recipes)
+      .set({ status: "removed" })
+      .where(and(eq(t.recipes.id, recipeId), ne(t.recipes.status, "removed")))
+      .returning({ id: t.recipes.id });
+    if (!changed.length) return null;
+    const ratings = await tx.select({ id: t.userRatings.id }).from(t.userRatings).where(eq(t.userRatings.recipeId, recipeId));
+    const ratingIds = ratings.map((r) => r.id);
+    const rows = await tx
+      .select()
+      .from(t.pointsLedger)
+      .where(
+        or(
+          and(eq(t.pointsLedger.reason, "published_recipe"), eq(t.pointsLedger.refId, recipeId)),
+          ratingIds.length
+            ? and(inArray(t.pointsLedger.reason, ["recipe_rated", "rating_changed"]), inArray(t.pointsLedger.refId, ratingIds))
+            : undefined,
+        ),
+      );
+    const deltas = reverseDeltas(
+      rows.map((r) => ({ userId: r.userId, delta: r.delta, reason: r.reason as never, refType: r.refType as never, refId: r.refId })),
+      () => true,
+    ).map((d) => ({ ...d, reason: "rating_withdrawn" as const }));
+    if (deltas.length) await drizzleRatingRepo(tx).appendLedger(deltas);
+    // Take the recipe out of every rater's Taste and Ease lists so it stops holding a slot and
+    // the recipes around it are spaced as if it was never there. Its rating rows stay (hidden)
+    // for the audit trail; the cook simply sees one fewer recipe in their rankings.
+    const raters = await tx.selectDistinct({ userId: t.userRankings.userId }).from(t.userRankings).where(eq(t.userRankings.recipeId, recipeId));
+    const affected = new Set<string>();
+    for (const { userId } of raters) {
       for (const id of await dropFromRankings(tx as never, userId, recipeId)) affected.add(id);
-    });
-  }
+    }
+    return { reversed: deltas.length, affected };
+  });
+  if (!outcome) return { reversed: 0 };
   await recomputeRecipeScores(ctx.db, recipeId);
-  for (const id of affected) if (id !== recipeId) await enqueueOrRun(ctx.db, "recompute_recipe_scores", id);
-  return { reversed: deltas.length };
+  for (const id of outcome.affected) if (id !== recipeId) await enqueueOrRun(ctx.db, "recompute_recipe_scores", id);
+  return { reversed: outcome.reversed };
 }
 
 export const moderationHandlers = (ctx: ApiContext) => ({

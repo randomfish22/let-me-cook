@@ -5,8 +5,9 @@ import { vi } from "vitest";
  * Next route modules under src/app/api/v1, which use the real handlers and a real
  * (in-memory) Postgres with every migration applied. Only the network hop and the
  * Auth.js cookie are replaced: fetch is routed in-process, and the signed-in cook is
- * sent as the x-dev-user header that non-production builds accept.
+ * sent as the x-dev-user header that non-production builds accept when ALLOW_DEV_USER=1.
  */
+process.env.ALLOW_DEV_USER = "1";
 
 declare global {
   interface ImportMeta {
