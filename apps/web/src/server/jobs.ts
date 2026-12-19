@@ -1,3 +1,4 @@
+import { photoUrl } from "@letmecook/contract";
 import { and, eq, lte, sql } from "drizzle-orm";
 import { recomputeRecipeScores } from "../db/ratingRepo.js";
 import * as t from "../db/schema.js";
@@ -94,4 +95,21 @@ export async function cleanup(db: Db, now = new Date()): Promise<void> {
   await db.delete(t.ratingSessions).where(lte(t.ratingSessions.expiresAt, now));
   await db.delete(t.authTokens).where(lte(t.authTokens.expiresAt, weekAgo));
   await db.delete(t.rateLimits).where(lte(t.rateLimits.windowStart, weekAgo));
+  await deleteUnusedPhotos(db, now);
+}
+
+/** Uploads that never made it onto a recipe or an avatar within a day are deleted, so they can't pile up. */
+export async function deleteUnusedPhotos(db: Db, now = new Date()): Promise<number> {
+  const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const gone = await db
+    .delete(t.photos)
+    .where(
+      and(
+        lte(t.photos.createdAt, dayAgo),
+        sql`not exists (select 1 from ${t.recipes} r where "photos"."id" = any(r.photos) or r.step_photos ? "photos"."id"::text)`,
+        sql`not exists (select 1 from ${t.users} u where u.avatar_url = ${photoUrl("")} || "photos"."id"::text)`,
+      ),
+    )
+    .returning({ id: t.photos.id });
+  return gone.length;
 }
