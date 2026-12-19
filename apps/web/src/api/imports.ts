@@ -1,15 +1,40 @@
-import { ImportConfirm, ImportRequest } from "@letmecook/contract";
+import { ImportConfirm, ImportRequest, INPUT_LIMITS } from "@letmecook/contract";
 import { canonicalUrl, exactHash, htmlToText, importFromUrl, isNearVerbatim, UnsafeUrlError, type ParsedRecipe } from "@letmecook/importer";
 import { and, eq, ne } from "drizzle-orm";
 import * as t from "../db/schema.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
-import { rateLimit } from "./rateLimit.js";
+import { rateLimit, withinLimit } from "./rateLimit.js";
 import { cuisineIdFor, deriveTags } from "../db/autoTags.js";
 
 const DAILY_IMPORT_LIMIT = 20;
 
-function toDraft(p: ParsedRecipe) {
+const cut = (s: string | null | undefined, n: number) => (s == null ? s ?? null : s.slice(0, n));
+
+/** Imported pages can be huge; trim the draft to what a person could have typed (INPUT_LIMITS). */
+export function capParsed(p: ParsedRecipe): ParsedRecipe {
+  const L = INPUT_LIMITS;
+  return {
+    ...p,
+    title: cut(p.title, 140)!,
+    description: cut(p.description, 2000),
+    cuisine: cut(p.cuisine, 60),
+    servings: p.servings != null && p.servings > 0 && p.servings <= L.servings ? p.servings : null,
+    prepMin: p.prepMin != null && p.prepMin >= 0 && p.prepMin <= L.minutes ? p.prepMin : null,
+    cookMin: p.cookMin != null && p.cookMin >= 0 && p.cookMin <= L.minutes ? p.cookMin : null,
+    ingredients: p.ingredients.slice(0, L.ingredients).map((i) => ({
+      ...i,
+      raw: cut(i.raw, L.ingredientText)!,
+      name: cut(i.name, L.ingredientText)!,
+      unit: cut(i.unit, 40),
+      note: cut(i.note, L.ingredientText),
+    })),
+    steps: p.steps.slice(0, L.steps).map((x) => x.slice(0, L.stepText)),
+  };
+}
+
+function toDraft(raw: ParsedRecipe) {
+  const p = capParsed(raw);
   // Prefill guesses so the review screen shows them and the importer can correct them.
   const guess = deriveTags({ title: p.title, description: p.description, cuisine: p.cuisine, mealType: null, prepMin: p.prepMin, cookMin: p.cookMin, ingredients: p.ingredients, steps: p.steps });
   return {
@@ -75,7 +100,7 @@ export const importHandlers = (ctx: ApiContext) => ({
       try {
         const out = await importFromUrl(url, { fetchImpl: ctx.importer?.fetchImpl, resolve: ctx.importer?.resolve });
         let recipe: ParsedRecipe | null = out.ok ? out.recipe : null;
-        if (!out.ok && ctx.importer?.extractRecipe) {
+        if (!out.ok && ctx.importer?.extractRecipe && (await withinLimit(ctx.db, "llmGlobal", "site"))) {
           // No structured data: ask the LLM, and flag the result so the UI asks for review.
           recipe = await ctx.importer.extractRecipe(htmlToText(out.html), out.finalUrl).catch(() => null);
         }
@@ -115,7 +140,8 @@ export const importHandlers = (ctx: ApiContext) => ({
       const { edits } = await body(req, ImportConfirm);
       const merged = { ...(imp.parsed as ReturnType<typeof toDraft>), ...(edits ?? {}) };
       if (merged.ingredients.length < 2 || merged.steps.length < 2) throw new HttpError(400, "invalid_request", "A recipe needs at least 2 ingredients and 2 steps");
-      const steps = ctx.importer?.rewriteSteps ? await ctx.importer.rewriteSteps(merged.steps) : merged.steps;
+      const steps =
+        ctx.importer?.rewriteSteps && (await withinLimit(ctx.db, "llmGlobal", "site")) ? await ctx.importer.rewriteSteps(merged.steps) : merged.steps;
 
       const contentHash = exactHash(merged.ingredients.map((i) => i.raw), steps);
       const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, contentHash));

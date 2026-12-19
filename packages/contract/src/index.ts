@@ -96,20 +96,42 @@ export const RecipeDetail = RecipeSummary.extend({
   canEdit: z.boolean().default(false),
 });
 
+/** Size limits on what people can send. Shared with the importer so drafts fit too. */
+export const INPUT_LIMITS = {
+  ingredients: 80,
+  ingredientText: 300,
+  steps: 60,
+  stepText: 3000,
+  tag: 40,
+  minutes: 10_080, // a week
+  servings: 1000,
+  url: 2048,
+  query: 100,
+} as const;
+
+/** An ingredient as sent by a person (responses use the looser IngredientSchema). */
+export const IngredientInput = z.object({
+  raw: z.string().max(INPUT_LIMITS.ingredientText),
+  quantity: z.number().min(0).max(1_000_000).nullable(),
+  unit: z.string().max(40).nullable(),
+  name: z.string().max(INPUT_LIMITS.ingredientText),
+  note: z.string().max(INPUT_LIMITS.ingredientText).nullable(),
+});
+
 export const RecipeInput = z.object({
   title: z.string().min(2).max(140),
   description: z.string().max(2000).nullish(),
-  cuisine: z.string().nullish(),
-  mealType: z.string().nullish(),
-  servings: z.number().int().positive().nullish(),
-  prepMin: z.number().int().nonnegative().nullish(),
-  cookMin: z.number().int().nonnegative().nullish(),
-  ingredients: z.array(IngredientSchema).min(2),
-  steps: z.array(z.string().min(3)).min(2),
-  tags: z.array(z.string()).max(20).default([]),
+  cuisine: z.string().max(60).nullish(),
+  mealType: z.string().max(40).nullish(),
+  servings: z.number().int().positive().max(INPUT_LIMITS.servings).nullish(),
+  prepMin: z.number().int().nonnegative().max(INPUT_LIMITS.minutes).nullish(),
+  cookMin: z.number().int().nonnegative().max(INPUT_LIMITS.minutes).nullish(),
+  ingredients: z.array(IngredientInput).min(2).max(INPUT_LIMITS.ingredients),
+  steps: z.array(z.string().min(3).max(INPUT_LIMITS.stepText)).min(2).max(INPUT_LIMITS.steps),
+  tags: z.array(z.string().max(INPUT_LIMITS.tag)).max(20).default([]),
   photos: z.array(z.string().uuid()).max(8).default([]),
-  stepPhotos: z.array(z.string().uuid().nullable()).default([]),
-  dietary: z.array(Dietary).default([]),
+  stepPhotos: z.array(z.string().uuid().nullable()).max(INPUT_LIMITS.steps).default([]),
+  dietary: z.array(Dietary).max(6).default([]),
 });
 
 export const Weights = z.object({
@@ -119,9 +141,9 @@ export const Weights = z.object({
 });
 
 export const RecipeQuery = z.object({
-  q: z.string().optional(),
-  cuisine: z.string().optional(),
-  mealType: z.string().optional(),
+  q: z.string().max(INPUT_LIMITS.query).optional(),
+  cuisine: z.string().max(60).optional(),
+  mealType: z.string().max(40).optional(),
   maxTotalMin: z.coerce.number().int().positive().optional(),
   sort: z.enum(["taste", "ease", "cost", "blend", "newest", "trending"]).default("taste"),
   preset: z.enum(["tasty_easy", "tasty_cheap", "easy_cheap", "weeknight_hero", "dealers_choice"]).optional(),
@@ -143,7 +165,7 @@ export const RecipeQuery = z.object({
     .transform((v) => v.split(",").filter(Boolean))
     .pipe(z.array(Dietary))
     .optional(),
-  cursor: z.string().optional(),
+  cursor: z.string().max(12).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
@@ -179,13 +201,13 @@ export const RatingPrompt = z.discriminatedUnion("type", [
 ]);
 export type RatingPrompt = z.infer<typeof RatingPrompt>;
 
-export const RatingStartRequest = z.object({ recipeId: z.string() });
+export const RatingStartRequest = z.object({ recipeId: z.string().uuid() });
 export const RatingAnswer = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bucket"), bucket: Bucket }),
   z.object({ type: z.literal("compare"), answer: z.enum(["better", "worse", "tie", "skip"]) }),
   z.object({ type: z.literal("cost"), level: PriceLevel }),
 ]);
-export const RatingAnswerRequest = z.object({ sessionId: z.string(), answer: RatingAnswer });
+export const RatingAnswerRequest = z.object({ sessionId: z.string().uuid(), answer: RatingAnswer });
 export const RatingStep = z.object({
   sessionId: z.string(),
   progress: z.object({ done: z.number().int(), total: z.number().int() }),
@@ -251,7 +273,7 @@ export const FeedItem = z.object({
 });
 
 // ---- imports ----
-export const ImportRequest = z.object({ url: z.string().url() });
+export const ImportRequest = z.object({ url: z.string().max(INPUT_LIMITS.url).url() });
 export const ImportDraft = z.object({
   id: z.string(),
   status: z.enum(["pending", "ready", "failed", "duplicate"]),
@@ -271,4 +293,4 @@ export const DomainClaim = z.object({
   status: z.enum(["pending", "verified", "suspended"]),
   instructions: z.string(),
 });
-export const DomainClaimCreate = z.object({ domain: z.string().min(3), method: z.enum(["dns", "meta", "file"]) });
+export const DomainClaimCreate = z.object({ domain: z.string().min(3).max(253), method: z.enum(["dns", "meta", "file"]) });

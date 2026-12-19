@@ -31,6 +31,10 @@ export const LIMITS = {
   claimVerify: { max: 30, windowSec: 3600 },
   claimImport: { max: 10, windowSec: 86400 },
   moderation: { max: 500, windowSec: 3600 },
+  // Site-wide, not per person: every AI call on the site counts. LLM_DAILY_CALLS overrides it.
+  llmGlobal: { max: Number(process.env.LLM_DAILY_CALLS) || 400, windowSec: 86400 },
+  // Site-wide cap on sign-in emails, so many IPs together can't run up the email bill.
+  magicLinkGlobal: { max: Number(process.env.MAGIC_LINK_HOURLY) || 300, windowSec: 3600 },
 } satisfies Record<string, Limit>;
 
 /**
@@ -47,5 +51,16 @@ export async function rateLimit(db: Db, name: keyof typeof LIMITS, subject: stri
     .returning({ count: t.rateLimits.count });
   if ((row?.count ?? 0) > max) {
     throw new HttpError(429, "rate_limited", "Too many requests. Please try again later.");
+  }
+}
+
+/** Count against a limit and say whether it's still within it, without throwing. */
+export async function withinLimit(db: Db, name: keyof typeof LIMITS, subject: string, now = new Date()): Promise<boolean> {
+  try {
+    await rateLimit(db, name, subject, now);
+    return true;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 429) return false;
+    throw e;
   }
 }

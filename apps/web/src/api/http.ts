@@ -15,11 +15,36 @@ export const json = (data: unknown, status = 200) =>
 export const errorResponse = (status: number, code: string, message: string) =>
   json({ error: { code, message } }, status);
 
+/** Largest JSON body any endpoint accepts. A full recipe at the input limits is well under this. */
+export const MAX_JSON_BYTES = 512 * 1024;
+
+/** Read a request body, refusing (413) once it passes `maxBytes` instead of buffering all of it. */
+export async function readBody(req: Request, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > maxBytes) throw new HttpError(413, "too_large", "That request is too large");
+  const reader = req.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new HttpError(413, "too_large", "That request is too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Parse a JSON body with a contract schema. */
 export async function body<S extends ZodTypeAny>(req: Request, schema: S): Promise<z.infer<S>> {
+  const bytes = await readBody(req, MAX_JSON_BYTES);
   let raw: unknown;
   try {
-    raw = await req.json();
+    raw = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new HttpError(400, "bad_json", "Request body must be valid JSON");
   }

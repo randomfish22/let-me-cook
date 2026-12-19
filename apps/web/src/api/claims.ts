@@ -11,10 +11,11 @@ import { cuisineIdFor, deriveTags } from "../db/autoTags.js";
 import { requireUser, type ApiContext } from "./context.js";
 import { HttpError, body, handle, json } from "./http.js";
 import { rateLimit } from "./rateLimit.js";
+import { capParsed } from "./imports.js";
 
 const MAX_VERIFIED_DOMAINS_PER_USER = 3;
 const MAX_BULK_URLS = 50;
-const BulkInput = z.object({ urls: z.array(z.string().url()).max(MAX_BULK_URLS).optional() });
+const BulkInput = z.object({ urls: z.array(z.string().max(2048).url()).max(MAX_BULK_URLS).optional() });
 
 const view = (c: typeof t.domainClaims.$inferSelect) => ({
   id: c.id, domain: c.domain, method: c.method, token: c.token, status: c.status,
@@ -119,7 +120,7 @@ export const claimHandlers = (ctx: ApiContext) => ({
         try {
           const out = await importFromUrl(url, { fetchImpl: ctx.importer?.fetchImpl, resolve: ctx.importer?.resolve });
           if (!out.ok) { results.push({ url, status: "failed", reason: "No structured recipe on the page" }); continue; }
-          const r = out.recipe;
+          const r = capParsed(out.recipe);
           const hash = exactHash(r.ingredients.map((i) => i.raw), r.steps);
           const [dupe] = await ctx.db.select({ id: t.recipes.id }).from(t.recipes).where(eq(t.recipes.contentHash, hash));
           if (dupe) { results.push({ url, status: "duplicate", recipeId: dupe.id }); continue; }
