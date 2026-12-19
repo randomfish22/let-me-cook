@@ -1,4 +1,5 @@
 import { lookup } from "node:dns/promises";
+import { safeFetch } from "./safeFetch.js";
 import { assertPublicHost, parseSafeUrl, UnsafeUrlError } from "./ssrf.js";
 
 export interface FetchOptions {
@@ -19,17 +20,20 @@ const defaultResolve = async (host: string) => (await lookup(host, { all: true }
  */
 export async function fetchPage(input: string, opts: FetchOptions = {}): Promise<{ html: string; finalUrl: string }> {
   const { timeoutMs = 10_000, maxBytes = 2_000_000, maxRedirects = 4 } = opts;
-  const f = opts.fetchImpl ?? fetch;
+  // The default fetch re-checks every address at connect time (DNS rebinding); tests inject their own.
+  const f = opts.fetchImpl ?? safeFetch;
   const resolve = opts.resolve ?? defaultResolve;
   const ua = opts.userAgent ?? "LetMeCookBot/0.1 (+recipe importer)";
 
   let url = parseSafeUrl(input);
+  // One budget for the whole fetch, redirects and body included.
+  const signal = AbortSignal.timeout(timeoutMs);
   for (let hop = 0; hop <= maxRedirects; hop++) {
     await assertPublicHost(url.hostname.replace(/^\[|\]$/g, ""), resolve);
     const res = await f(url, {
       redirect: "manual",
       headers: { "user-agent": ua, accept: "text/html,application/xhtml+xml" },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
@@ -45,7 +49,7 @@ export async function fetchPage(input: string, opts: FetchOptions = {}): Promise
   throw new UnsafeUrlError("Too many redirects");
 }
 
-async function readCapped(res: Response, maxBytes: number): Promise<string> {
+export async function readCapped(res: Response, maxBytes: number): Promise<string> {
   const reader = res.body?.getReader();
   if (!reader) return (await res.text()).slice(0, maxBytes);
   const chunks: Uint8Array[] = [];

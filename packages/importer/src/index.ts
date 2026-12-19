@@ -8,6 +8,7 @@ export * from "./ingredients.js";
 export * from "./jsonld.js";
 export * from "./dedupe.js";
 export * from "./fetch.js";
+export * from "./safeFetch.js";
 
 export type ImportOutcome =
   | { ok: true; recipe: ParsedRecipe }

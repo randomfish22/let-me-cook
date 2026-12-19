@@ -1,13 +1,13 @@
 import { parseIngredient } from "./ingredients.js";
 import type { ParsedRecipe } from "./types.js";
+import { jsonLdBlocks, stripTags } from "./text.js";
 
 /** Extract a schema.org/Recipe from page HTML (PLAN.md 4.1 step 2). Returns null if none found. */
 export function extractJsonLdRecipe(html: string, sourceUrl: string): ParsedRecipe | null {
-  const blocks = [...html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
-  for (const m of blocks) {
+  for (const block of jsonLdBlocks(html)) {
     let data: unknown;
     try {
-      data = JSON.parse(m[1]!.trim());
+      data = JSON.parse(block.trim());
     } catch {
       continue;
     }
@@ -39,7 +39,7 @@ function findRecipe(data: unknown): Obj | null {
 }
 
 const text = (v: unknown): string | null => {
-  if (typeof v === "string") return decode(v.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() || null;
+  if (typeof v === "string") return decode(stripTags(v)).replace(/\s+/g, " ").trim() || null;
   return null;
 };
 

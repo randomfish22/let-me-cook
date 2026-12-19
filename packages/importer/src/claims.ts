@@ -34,8 +34,12 @@ export function checkDnsRecords(records: string[][], token: string): boolean {
 }
 
 export function checkMeta(html: string, token: string): boolean {
-  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
-    const tag = m[0];
+  // Linear scan: a regex like /<meta[^>]*>/ backtracks badly on a page full of unclosed tags.
+  const lower = html.toLowerCase();
+  for (let i = lower.indexOf("<meta"); i >= 0; i = lower.indexOf("<meta", i + 5)) {
+    const gt = lower.indexOf(">", i);
+    if (gt < 0) break;
+    const tag = html.slice(i, Math.min(gt + 1, i + 1000));
     const name = tag.match(/\bname\s*=\s*["']([^"']+)["']/i)?.[1];
     const content = tag.match(/\bcontent\s*=\s*["']([^"']+)["']/i)?.[1];
     if (name?.toLowerCase() === "letmecook-verify" && content === token) return true;

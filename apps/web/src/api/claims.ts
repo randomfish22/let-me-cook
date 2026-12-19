@@ -1,7 +1,7 @@
 import { DomainClaimCreate } from "@letmecook/contract";
 import {
   assertPublicHost, canonicalUrl, checkDnsRecords, checkFile, checkMeta, exactHash, fetchPage, generateToken, homepageUrl,
-  importFromUrl, instructionsFor, normalizeDomain, parseSafeUrl, parseSitemap, sameSite, wellKnownUrl, type ClaimMethod,
+  importFromUrl, instructionsFor, readCapped, safeFetch, normalizeDomain, parseSafeUrl, parseSitemap, sameSite, wellKnownUrl, type ClaimMethod,
 } from "@letmecook/importer";
 import { lookup, resolveTxt } from "node:dns/promises";
 import { and, eq, sql } from "drizzle-orm";
@@ -41,13 +41,20 @@ async function proofHolds(ctx: ApiContext, claim: typeof t.domainClaims.$inferSe
   }
 }
 
-/** The well-known file is text/plain, so it can't go through the HTML-only page fetcher. */
-async function fetchText(url: string, opts: { fetchImpl?: typeof fetch; resolve?: (h: string) => Promise<string[]> }): Promise<string> {
+/**
+ * The well-known file and sitemaps aren't HTML, so they can't go through the HTML-only page fetcher.
+ * Same protections: public addresses checked at connect time, no redirects, a time and size cap.
+ */
+async function fetchText(
+  url: string,
+  opts: { fetchImpl?: typeof fetch; resolve?: (h: string) => Promise<string[]> },
+  maxBytes = 10_000,
+): Promise<string> {
   const u = parseSafeUrl(url);
-  await assertPublicHost(u.hostname, opts.resolve ?? (async (h) => (await lookup(h, { all: true })).map((a) => a.address)));
-  const res = await (opts.fetchImpl ?? fetch)(u, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+  await assertPublicHost(u.hostname.replace(/^\[|\]$/g, ""), opts.resolve ?? (async (h) => (await lookup(h, { all: true })).map((a) => a.address)));
+  const res = await (opts.fetchImpl ?? safeFetch)(u, { redirect: "error", signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error("not found");
-  return (await res.text()).slice(0, 1000);
+  return readCapped(res, maxBytes);
 }
 
 export const claimHandlers = (ctx: ApiContext) => ({
@@ -147,7 +154,7 @@ async function sitemapUrls(ctx: ApiContext, domain: string): Promise<string[]> {
     if (seen.has(next)) continue;
     seen.add(next);
     try {
-      const xml = await fetchText(next, opts);
+      const xml = await fetchText(next, opts, 2_000_000);
       const parsed = parseSitemap(xml, domain);
       found.push(...parsed.urls);
       queue.push(...parsed.sitemaps);

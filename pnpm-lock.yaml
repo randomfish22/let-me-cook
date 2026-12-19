@@ -92,6 +92,10 @@ importers:
         version: 3.2.7(@types/node@26.6.12)(tsx@4.23.16)
 
   packages/importer:
+    dependencies:
+      undici:
+        specifier: ^7.30.5
+        version: 7.30.5
     devDependencies:
       '@types/node':
         specifier: ^26.6.12
@@ -1357,6 +1361,10 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
+  undici@7.30.5:
+    resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
+    engines: {node: '>=20.18.1'}
+
   vite-node@3.2.4:
     resolution: {integrity: sha512-EbKSKh+bh1E1IFxeO0pg1n4dvoOTt0UDiXMd/qn++r98+jPO1xtJilvXldeuQ8giIB5IkpjCgMleHMNEsGH6pg==}
     engines: {node: ^18.0.0 || ^20.0.0 || >=22.0.0}
@@ -2326,6 +2334,8 @@ snapshots:
   typescript@5.9.3: {}
 
   undici-types@8.9.0: {}
+
+  undici@7.30.5: {}
 
   vite-node@3.2.4(@types/node@26.6.12)(tsx@4.23.16):
     dependencies:
